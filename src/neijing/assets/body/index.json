@@ -1,0 +1,53 @@
+{
+ "flags": "-cc -ce ext -vp 16 -kn -ke",
+ "layers": {
+  "skin": {
+   "file": "body/skin.glb",
+   "bytes": 225408,
+   "source_bytes": 1290124,
+   "nodes": 1
+  },
+  "muscle": {
+   "file": "body/muscle.glb",
+   "bytes": 3593280,
+   "source_bytes": 18876048,
+   "nodes": 675
+  },
+  "bone": {
+   "file": "body/bone.glb",
+   "bytes": 2445532,
+   "source_bytes": 14184180,
+   "nodes": 246
+  },
+  "ligament": {
+   "file": "body/ligament.glb",
+   "bytes": 780912,
+   "source_bytes": 3459876,
+   "nodes": 380
+  },
+  "organ": {
+   "file": "body/organ.glb",
+   "bytes": 1307516,
+   "source_bytes": 6978352,
+   "nodes": 277
+  },
+  "vessel": {
+   "file": "body/vessel.glb",
+   "bytes": 1279460,
+   "source_bytes": 5654488,
+   "nodes": 653
+  },
+  "nerve": {
+   "file": "body/nerve.glb",
+   "bytes": 2206252,
+   "source_bytes": 11557268,
+   "nodes": 580
+  },
+  "garment": {
+   "file": "body/garment.glb",
+   "bytes": 242176,
+   "source_bytes": 1542196,
+   "nodes": 1
+  }
+ }
+}
