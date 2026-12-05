@@ -5,7 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --mode kanyu && vite build --mode qiliu && vite build --mode mingli && vite build --mode dongtian",
+    "build": "vite build && vite build --mode kanyu && vite build --mode qiliu && vite build --mode mingli && vite build --mode dongtian && vite build --mode neijing",
+    "build:neijing": "vite build --mode neijing",
+    "neijing:assets": "node scripts/neijing-assets.mjs",
+    "neijing:viscera": "node scripts/neijing-viscera.mjs",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -21,14 +25,19 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "three": "0.144.0",
+    "three-next": "npm:three@0.179.1",
     "zustand": "^5.0.9"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.17",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "0.179.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "gltfpack": "1.3.0",
+    "meshoptimizer": "1.3.0",
     "tailwindcss": "^4.1.17",
+    "typescript": "5.9.3",
     "vite": "^5.4.10",
     "vite-plugin-singlefile": "^2.0.3",
     "vitest": "^1.6.1"

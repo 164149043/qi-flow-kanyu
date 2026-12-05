@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "allowJs": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    // three 0.179 是用别名 three-next 装的，npm 包不带类型声明：类型指到 @types/three。只影响类型检查，不影响构建
+    "paths": {
+      "three-next": ["./node_modules/@types/three"],
+      "three-next/*": ["./node_modules/@types/three/*"]
+    },
+    "types": ["vite/client"]
+  },
+  "include": ["src/neijing"]
+}
