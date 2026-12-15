@@ -7,7 +7,8 @@ export interface Point {
   id: string; code: string; side: Side; meridian: string; index: number;
   name_pinyin: string; name_zh: string; pos: Vec3; nearest_bone: string; bone_distance_mm: number;
 }
-export interface Segment { id: string; codes: string[]; points: Vec3[] }
+/** knots：codes 里每一项（穴位和路标）在 points 里的采样序号 */
+export interface Segment { id: string; codes?: string[]; via?: string[]; knots?: number[]; points: Vec3[] }
 export type Meridians = Record<string, { name_en: string; lines: Record<string, Segment[]> }>;
 export type Lift = {
   points: Record<string, Vec3>;
