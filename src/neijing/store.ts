@@ -17,7 +17,16 @@ export type Selection =
   | { kind: 'zangfu'; id: string }
   | { kind: 'meridian'; id: string }
   | { kind: 'point'; id: string }
-  | { kind: 'structure'; layer: LayerId; name: string };
+  | { kind: 'structure'; layer: LayerId; name: string }
+  /** 一组穴位：按病名找到的讲义处方、按主治找到的穴，或者长按处附近的穴。q 怎么写见 core/find */
+  | { kind: 'group'; q: string };
+
+/**
+ * 经络循行：沿一条经从第一个穴走到最后一个穴。循行的时候选中的还是这条经，这里记的是走到哪儿了。
+ * i 是已经走到的那一站（穴位序号）；playing 为真才自动往前走；speed 是倍速（档位见 core/tour 的 TOUR_SPEEDS）。
+ * 走哪一侧的线由 side 定，任督两脉在中线上。
+ */
+export interface TourState { meridian: string; side: 'L' | 'R' | 'M'; i: number; playing: boolean; speed: number }
 
 export interface Effects {
   /** 光照贴图；关掉换成普通的灯光，用来对照 */
@@ -55,6 +64,15 @@ interface NeijingState {
   select: (s: Selection | null, solo?: SoloTarget | null) => void;
   /** 单独查看的主体：进入时选中的那个脏腑或结构；没进入时是 null */
   solo: SoloTarget | null;
+  /** 经络循行：没在循行时是 null */
+  tour: TourState | null;
+  setTour: (t: TourState | null) => void;
+  /**
+   * 现在身上亮着的是哪一组穴位（q 怎么写见 core/find）。选中一组穴位的时候设的；
+   * 从这组里点一个穴看资料的时候它还留着，同组的别的穴照样亮着；换选别的东西就清掉
+   */
+  group: string | null;
+  setGroup: (q: string | null) => void;
   /** 悬停在经线列表上的经 */
   hoverMer: string | null;
   setHoverMer: (code: string | null) => void;
@@ -113,6 +131,10 @@ export const useNeijing = create<NeijingState>()((set) => ({
   // 选中了东西就把抽屉收起来，好看见画面
   select: (sel, solo) => set(solo === undefined ? { sel, drawer: null } : { sel, solo, drawer: null }),
   solo: null,
+  tour: null,
+  setTour: (tour) => set({ tour }),
+  group: null,
+  setGroup: (group) => set({ group }),
   hoverMer: null,
   setHoverMer: (hoverMer) => set({ hoverMer }),
   layers: defaultLayers(),

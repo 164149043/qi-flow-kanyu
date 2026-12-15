@@ -1,7 +1,10 @@
 // 页面状态和 3D 之间的桥：把状态折算成 Viewer 要的快照，以及一组带联动的动作（选一个脏腑，该开的层开；选穴位，镜头飞过去）。
-import { AUTO_SKIN, MUSCLE_OPACITY, useNeijing, type Selection } from './store';
+import { AUTO_SKIN, MUSCLE_OPACITY, useNeijing, type Selection, type TourState } from './store';
 import { combine, propagate, type WxState } from './core/wuxing';
-import { ZANGFU_BY_ID, LAYER_IDS, type LayerId } from './core/tables';
+import { MERIDIAN, ZANGFU_BY_ID, LAYER_IDS, type LayerId } from './core/tables';
+import { stepSpeed } from './core/tour';
+import { groupOf } from './core/find';
+import type { Vec3 } from './types';
 import { SHICHEN, shichenIndexAt } from './core/shichen';
 import { back, inSolo, isPart, rootSelection, soloTargetOf, type SoloTarget, type StructRef } from './core/solo';
 import type { SceneState, Viewer, View } from './viewer/Viewer';
@@ -53,6 +56,8 @@ export function sceneStateOf(s: ReturnType<typeof useNeijing.getState>): SceneSt
     explode: s.explode,
     muscleOpacity: s.muscleOpacity,
     autoRotate: s.autoRotate,
+    tour: s.tour,
+    group: s.group,
   };
 }
 /**
@@ -72,6 +77,9 @@ function openLayer(id: LayerId) {
 function choose(sel: Selection | null, solo?: SoloTarget | null) {
   const s = useNeijing.getState();
   s.setAutoRotate(false);
+  // 循行是在选中一条经的基础上走的：换选别的东西，循行就结束；亮着的那一组穴位也收起来
+  if (s.tour) s.setTour(null);
+  s.setGroup(null);
   s.select(sel, solo);
 }
 
@@ -96,6 +104,44 @@ export const actions = {
     // 穴位只是一个小圆点，不飞到跟前看不见
     if (id && fly) viewerRef.current?.focusPointById(id);
   },
+  /** 开始循行这条经：从第一个穴走到最后一个穴，镜头跟着光珠走，卡片换成走到的那一站 */
+  startTour(code: string) {
+    const s = useNeijing.getState();
+    if (!MERIDIAN.has(code)) return;
+    // 任督两脉的线在中线上，只有一份；其余的经左右各一条，上次走哪侧还走哪侧。倍速也沿用上次的
+    const mid = !!viewerRef.current?.atlas.meridians[code]?.lines.M;
+    const side: TourState['side'] = mid ? 'M' : s.tour && s.tour.side !== 'M' ? s.tour.side : 'L';
+    s.setAutoRotate(false);
+    // 结构都在原位，线才贴在身上
+    if (s.explode > 0) s.setExplode(0);
+    s.setGroup(null);
+    s.select({ kind: 'meridian', id: code }, null);
+    s.setTour({ meridian: code, side, i: 0, playing: true, speed: s.tour?.speed ?? 1 });
+  },
+  /** 结束循行。经还是选中的，镜头回到循行之前的位置 */
+  stopTour() { const s = useNeijing.getState(); if (s.tour) s.setTour(null); },
+  /** 循行里走到的上一站、下一站：走过去，到了停住，等按了播放再接着走 */
+  tourStep(dir: 1 | -1) {
+    const s = useNeijing.getState();
+    if (!s.tour) return;
+    s.setTour({ ...s.tour, playing: false });
+    viewerRef.current?.tourStep(dir);
+  },
+  /** 循行接着播，或者暂停。走完了之后再播是从头走 */
+  tourPlaying(on: boolean) {
+    const s = useNeijing.getState();
+    if (s.tour) s.setTour({ ...s.tour, playing: on });
+  },
+  /** 循行换到另一侧的线上，还停在原来那一站 */
+  tourSide(side: 'L' | 'R') {
+    const s = useNeijing.getState();
+    if (s.tour) s.setTour({ ...s.tour, side, playing: false });
+  },
+  /** 循行的倍速换一档：正走着、正停着的那一段立刻按新的快慢走。wrap 为真是点按钮，到头绕回去 */
+  tourSpeed(dir: 1 | -1, wrap = false) {
+    const s = useNeijing.getState();
+    if (s.tour) s.setTour({ ...s.tour, speed: stepSpeed(s.tour.speed, dir, wrap) });
+  },
   /**
    * 选一个结构。平时点到带脏腑归属的结构，按选整个脏腑处理；asPart 为真（从部件清单里点的）才只选这个部件。
    * 单独查看里：主体里的部件选成部件，别的东西换成新的主体，镜头都跟着取景。
@@ -113,10 +159,28 @@ export const actions = {
     if (st.zangfu && !asPart) { actions.selectZangfu(st.zangfu); return; }
     choose(sel);
   },
+  /** 选中一组穴位（q 怎么写见 core/find）：身上同时亮起，卡片列出来。镜头不动，想看全按“拉近观察” */
+  selectGroup(q: string | null) {
+    if (!q || !groupOf(q)) { actions.clear(); return; }
+    choose({ kind: 'group', q }, null);
+    useNeijing.getState().setGroup(q);
+  },
+  /** 长按身上的某一处：找离它最近的几个穴 */
+  lookAround(at: Vec3) { actions.selectGroup(`a:${at[0].toFixed(1)},${at[1].toFixed(1)},${at[2].toFixed(1)}`); },
+  /** 从一组穴位里点了一个穴：选中它、飞过去看；同组的别的穴照样亮着 */
+  pickFromGroup(id: string) {
+    const s = useNeijing.getState();
+    s.setAutoRotate(false);
+    if (s.tour) s.setTour(null);
+    s.select({ kind: 'point', id }, null);
+    viewerRef.current?.focusPointById(id);
+  },
   /** 取消选中。镜头留在原地，“适应画面”或 H 键回周身 */
   clear() {
-    if (useNeijing.getState().solo) { actions.exitSolo(); return; }
-    useNeijing.getState().select(null);
+    const s = useNeijing.getState();
+    if (s.solo) { actions.exitSolo(); return; }
+    s.setGroup(null);
+    s.select(null);
   },
   /** 开始单独查看当前选中的东西。三焦没有实体，进不去。转着的镜头停下来 */
   enterSolo() {
@@ -152,6 +216,8 @@ export const actions = {
   /** 视图预设：一键把几层开成预定的样子，并取消选中 */
   setPreset(p: Preset) {
     const s = useNeijing.getState();
+    s.setTour(null);
+    s.setGroup(null);
     s.select(null, null);
     for (const [id, on] of Object.entries(PRESETS[p])) s.setLayerRaw(id as LayerId, on);
     // 皮肤开着、里面也有开着的层：皮肤别挡着
@@ -162,6 +228,8 @@ export const actions = {
   /** 重置一切：图层、拆解、标签、镜头、透明度、选中，都回到刚打开时的样子 */
   resetAll() {
     const s = useNeijing.getState();
+    s.setTour(null);
+    s.setGroup(null);
     s.select(null, null);
     s.resetLayers();
     s.setExplode(0);

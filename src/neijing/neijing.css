@@ -332,6 +332,63 @@ a { color: inherit; text-decoration: none; }
 .dt-parts button:hover { background: rgba(255, 255, 255, 0.07); color: var(--foreground); }
 .dt-parts button.on { border-color: var(--border-hot); background: rgba(255, 255, 255, 0.08); color: var(--foreground); }
 .dt-note { margin: 14px 0 0; font-size: 12px; line-height: 1.7; color: #6f8a90; }
+/* 穴位卡：主治是一排标签，配伍里的穴名能点 */
+.dt-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.dt-tags span { padding: 3px 9px; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 999px; font-size: 12.5px; line-height: 1.5; color: #c4d2d2; }
+/* 主治里排在前面的是要点：做实 */
+.dt-tags span.key { border-color: rgba(236, 241, 232, 0.5); background: rgba(236, 241, 232, 0.12); color: #ecf1e8; font-weight: 500; }
+.dt-pairs { margin: 0; padding: 0; list-style: none; }
+.dt-pairs li { display: flex; flex-wrap: wrap; align-items: baseline; padding: 3px 0; font-size: 13px; line-height: 1.7; color: #c4d2d2; }
+.dt-pairs button { padding: 0 1px 0 4px; border-bottom: 1px solid rgba(236, 241, 232, 0.35); font-size: 13px; color: #ecf1e8; }
+.dt-pairs button:hover:not(:disabled) { color: var(--primary); border-bottom-color: var(--primary); }
+.dt-pairs button:disabled { color: var(--muted-foreground); border-bottom-style: dashed; }
+.dt-caution { margin: 14px 0 0; padding: 7px 11px; border-left: 2px solid #d9a05b; border-radius: 0 6px 6px 0; background: rgba(217, 160, 91, 0.1); font-size: 12.5px; line-height: 1.7; color: #e2bd90; }
+.dt-raw { margin-top: 14px; }
+.dt-raw .dt-dl { margin-top: 4px; }
+/* 经卡里这条经的穴位清单 */
+.dt-pts button { display: flex; align-items: baseline; }
+.dt-pts small { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--ink-faint); }
+/* 经卡里的内行支：一条一句，好几条的之间隔开 */
+.dt-inner + .dt-inner { margin-top: 6px; }
+/* 循行卡：名号底下的进度条，和最底下一排控制 */
+.dt-progress { height: 3px; margin: 16px 0 0; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.dt-progress i { display: block; height: 100%; border-radius: 2px; transition: width .45s ease; }
+.dt-foot.tour { grid-template-columns: repeat(5, 1fr); }
+.dt-foot.tour button { flex-direction: column; gap: 1px; padding: 7px 4px 6px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.04); color: #a7bdbe; font-size: 11.5px; }
+.dt-foot.tour button:hover:not(:disabled) { color: var(--foreground); border-color: var(--border-hot); }
+.dt-foot.tour button:disabled { opacity: .38; cursor: default; }
+.dt-foot.tour button.on { border-color: transparent; background: var(--primary); color: var(--primary-ink); font-weight: 500; }
+/* 倍速按钮：上面一栏是档位的数字，占着图标的位置 */
+.dt-foot.tour button.speed b, .stage-pill.tour .pill-btn.speed { font-family: var(--mono); font-size: 13px; font-weight: 500; line-height: 15px; color: #ecf1e8; }
+.stage-pill.tour .pill-btn.speed { min-width: 36px; padding: 6px 6px; }
+.stage-pill small { font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); }
+/* 按症状找穴：一组穴位的卡。处方、按主治找到的是一排按经着色的穴位；附近的穴按远近列 */
+.dt-sec h3 .n { margin-left: 6px; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-faint); }
+.dt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.dt-chips button { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--c) 16%, transparent); font-size: 13px; color: #e6ece6; }
+.dt-chips button small { margin-left: 5px; font-family: var(--mono); font-size: 10.5px; color: rgba(236, 241, 232, .6); }
+.dt-chips button:hover { border-color: var(--c); background: color-mix(in srgb, var(--c) 30%, transparent); }
+.dt-near { margin: 0; padding: 0; list-style: none; }
+.dt-near li { padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.dt-near li:last-child { border-bottom: 0; }
+.dt-near li > div { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.dt-near li button { padding: 0 1px 0 4px; border-bottom: 1px solid rgba(236, 241, 232, 0.35); color: #ecf1e8; white-space: nowrap; }
+.dt-near li button:hover { color: var(--primary); border-bottom-color: var(--primary); }
+.dt-near li small { font-family: var(--mono); font-size: 10.5px; color: var(--ink-faint); white-space: nowrap; }
+.dt-near li em { margin-left: auto; font-family: var(--mono); font-size: 11.5px; font-style: normal; color: var(--muted-foreground); white-space: nowrap; }
+.dt-near li p { margin-top: 2px; font-size: 12px; line-height: 1.6; color: var(--muted-foreground); }
+/* 画面底下的循行条 */
+.stage-pill.tour { gap: 7px; }
+.stage-pill .sep, .stage-pill .part { white-space: nowrap; }
+.stage-pill.tour small { font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); }
+.stage-pill.tour .pill-btn { display: flex; align-items: center; justify-content: center; min-width: 30px; }
+.stage-pill.tour .pill-btn:disabled { opacity: .35; cursor: default; }
+/* 窄屏上循行卡高一些：要留出读资料的正文。镜头会把光珠让到卡片上面那块画面里（见 Viewer 的 TOUR_BOTTOM_RATIO）。
+   卡片里本来就有一整排控制，画面上的循行条是重复的，窄屏上不显示 */
+@media (max-width: 700px) {
+  .studio.touring .detail { max-height: 62dvh; }
+  .stage-pill.tour { display: none; }
+}
 
 /* ---------- 关于 ---------- */
 .about-wrap { position: fixed; inset: 0; z-index: 40; }

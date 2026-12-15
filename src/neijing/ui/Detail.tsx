@@ -1,12 +1,16 @@
 // 详情：选中一个东西之后，从舞台右边浮出来的那一块。脏腑、经、穴位、结构各有一张卡。
 // 每张卡分三段：抬头的名号（不动）、正文（长了在自己里面滚）、最底下的一排按钮（始终看得见）。
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { MoveUpRight, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { ArrowLeftRight, MoveUpRight, Pause, Play, SkipBack, SkipForward, Waypoints, X } from 'lucide-react';
 import { useLayers } from '../layersStore';
-import { useNeijing, type Selection } from '../store';
+import { useNeijing, type Selection, type TourState } from '../store';
 import { actions, finalWuxing, viewerRef } from '../bridge';
 import { describeStructure } from '../catalog';
+import { describePoint } from '../pointInfo';
+import type { Atlas, Point } from '../types';
 import { MERIDIAN, ZANGFU_BY_ID, shuXue, type LayerId, type ShuXue } from '../core/tables';
+import { INNER } from '../core/tour';
+import { groupOf, nearPoints } from '../core/find';
 import { partLabel, shownZangfu, soloTargetOf } from '../core/solo';
 import { SHICHEN, shichenHours } from '../core/shichen';
 import { tone, TONE_LABEL } from '../core/wuxing';
@@ -20,9 +24,11 @@ interface FrameProps {
   head?: ReactNode;
   /** 能不能单独查看；不能的话 why 说明原因 */
   canSolo?: boolean; why?: string;
+  /** 最底下那一排换成别的（循行卡放的是循行的控制）。不传就是“单独查看”“拉近观察” */
+  foot?: ReactNode;
   children: ReactNode;
 }
-function Frame({ eyebrow, title, sub, tag, color, head, canSolo = true, why = '', children }: FrameProps) {
+function Frame({ eyebrow, title, sub, tag, color, head, canSolo = true, why = '', foot, children }: FrameProps) {
   const style = color ? { color, borderColor: `${color}55`, background: `${color}14` } : undefined;
   const solo = useNeijing((s) => s.solo !== null);
   return (
@@ -37,12 +43,14 @@ function Frame({ eyebrow, title, sub, tag, color, head, canSolo = true, why = ''
       </div>
       <div className="dt-body">{children}</div>
       {/* 单独查看里选中的是部件时，前一个按钮也写着返回全身，点了先回到主体 */}
-      <div className="dt-foot">
-        <button type="button" className="primary" disabled={!canSolo} title={canSolo ? undefined : why} onClick={() => (solo ? actions.backToBody() : actions.enterSolo())}>
-          {solo ? '返回全身' : '单独查看'}
-        </button>
-        <button type="button" className="secondary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
-      </div>
+      {foot ?? (
+        <div className="dt-foot">
+          <button type="button" className="primary" disabled={!canSolo} title={canSolo ? undefined : why} onClick={() => (solo ? actions.backToBody() : actions.enterSolo())}>
+            {solo ? '返回全身' : '单独查看'}
+          </button>
+          <button type="button" className="secondary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
+        </div>
+      )}
     </>
   );
 }
@@ -136,13 +144,27 @@ function MeridianCard({ code }: { code: string }) {
   const codes = (atlas?.codes ?? []).filter((c) => c.meridian === code);
   const shu = [1, 2, 3, 4, 5, 6].map((i) => ({ i, s: shuXue(code, i) })).filter((x): x is { i: number; s: ShuXue } => !!x.s);
   const hour = SHICHEN.find((s) => s.meridian === code);
+  // 这条经在体内的一段：从经入体的地方连到它属、络的脏腑。任督两脉没有
+  const inner = INNER[code];
   return (
-    <Frame eyebrow="认识这条经" title={m.zh} sub={m.en} tag={`${m.code} · ${codes.length} 穴`} color={m.color} canSolo={false}>
+    <Frame eyebrow="认识这条经" title={m.zh} sub={m.en} tag={`${m.code} · ${codes.length} 穴`} color={m.color} canSolo={false}
+      foot={
+        <div className="dt-foot">
+          <button type="button" className="primary" onClick={() => actions.startTour(code)}><Waypoints size={15} />循行</button>
+          <button type="button" className="secondary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
+        </div>
+      }>
       <dl className="dt-dl">
         {m.wx && <div><dt>五行</dt><dd><i className="inline" style={{ background: WX_COLOR[m.wx] }} />{m.wx}</dd></div>}
-        {z && <div><dt>脏腑</dt><dd>{z.zh}</dd></div>}
+        {z && <div><dt>脏腑</dt><dd>{z.zh}{inner && <Tissue layer="organ" />}</dd></div>}
         {hour && <div><dt>当令</dt><dd>{hour.name} {shichenHours(hour)}</dd></div>}
       </dl>
+      {inner && (
+        <section className="dt-sec"><h3>内行</h3>
+          {inner.map((p) => <p key={p.text} className="dt-inner">{p.text}</p>)}
+          <p className="dt-note">图上的虚线从这条经入体的地方连到它属、络的脏腑。点按《灵枢·经脉》取，连法是示意。</p>
+        </section>
+      )}
       {shu.length > 0 && (
         <section className="dt-sec fn"><h3>五输穴（井荥输经合）</h3>
           <ol className="dt-shu">
@@ -158,9 +180,60 @@ function MeridianCard({ code }: { code: string }) {
           </ol>
         </section>
       )}
+      {/* 这条经上的穴，从头到尾；点了飞到它跟前 */}
+      <details className="dt-parts dt-pts">
+        <summary>这条经上的穴<span>{codes.length}</span></summary>
+        <ul>
+          {codes.map((c) => <li key={c.code}><button type="button" onClick={() => actions.selectPoint(c.ids[0], true)}>{c.zh}<small>{c.code}{c.index}</small></button></li>)}
+        </ul>
+      </details>
       {z && <Links><button type="button" onClick={() => actions.selectZangfu(z.id)}>看{z.zh}</button></Links>}
       {!m.wx && <p className="dt-note">任督两脉不配五行，也没有五输穴。</p>}
     </Frame>
+  );
+}
+
+/** 穴位卡和循行卡共用的正文：所属、定位、主治、配伍、禁忌。raw 为真时带上收着的体表数据 */
+function PointBody({ p, atlas, raw = true }: { p: Point; atlas: Atlas; raw?: boolean }) {
+  const m = MERIDIAN.get(p.meridian)!;
+  const sx = shuXue(p.meridian, p.index);
+  const info = describePoint(p.code);
+  // 配伍里写的是经穴代码：换成穴名，点了跳过去。先找和这个穴同一侧的，中线上的穴只有一份
+  const mate = (code: string) => atlas.byId.get(`${code}_${p.side}`) ?? atlas.byId.get(`${code}_M`) ?? atlas.byId.get(`${code}_L`);
+  return (
+    <>
+      <Sec h="所属">{m.en}第 {p.index} 穴{sx ? `，${sx.name}穴${sx.wx ? `（属${sx.wx}）` : ''}${sx.yuan && sx.name !== '原' ? '，原穴' : ''}` : ''}</Sec>
+      {info ? (
+        <>
+          <Sec h="定位">{info.locate}</Sec>
+          {info.find && <Sec h="取法">{info.find}</Sec>}
+          {/* 主治：前几条是要点，做实；其余做淡，一眼看得出哪些要紧 */}
+          <section className="dt-sec"><h3>主治</h3><p className="dt-tags">{info.indications.map((x, k) => <span key={x} className={k < info.key ? 'key' : undefined}>{x}</span>)}</p></section>
+          {(info.pairs?.length ?? 0) > 0 && (
+            <section className="dt-sec"><h3>常用配伍</h3>
+              <ul className="dt-pairs">
+                {(info.pairs ?? []).map((pr, k) => (
+                  <li key={k}><span>配</span>{pr.with.map((c, j) => { const q = mate(c); return <Fragment key={c}>{j > 0 && '、'}<button type="button" disabled={!q} onClick={() => q && actions.selectPoint(q.id, true)}>{q?.name_zh ?? c}</button></Fragment>; })}<span>，治{pr.for}</span></li>
+                ))}
+              </ul>
+              <p className="dt-note">常用配伍按通行教材和歌赋整理，没有逐条出处。</p>
+            </section>
+          )}
+          {info.note && <p className="dt-caution">{info.note}</p>}
+        </>
+      ) : <p className="dt-note">这个穴位的资料还没有收录，目前只有体表数据。</p>}
+      {/* 模型上的数据只在核对坐标时用得上，平时收着 */}
+      {raw && (
+        <details className="dt-parts dt-raw">
+          <summary>体表数据</summary>
+          <dl className="dt-dl">
+            <div><dt>坐标</dt><dd className="mono">{p.pos.map((v) => v.toFixed(1)).join(', ')} mm</dd></div>
+            <div><dt>最近骨</dt><dd>{partLabel(p.nearest_bone, describeStructure(p.nearest_bone)?.zh)}</dd></div>
+            <div><dt>离骨</dt><dd>{p.bone_distance_mm.toFixed(1)} mm</dd></div>
+          </dl>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -168,26 +241,118 @@ function PointCard({ id }: { id: string }) {
   const atlas = viewerRef.current?.atlas;
   const p = atlas?.byId.get(id); if (!p || !atlas) return null;
   const m = MERIDIAN.get(p.meridian)!;
-  const sx = shuXue(p.meridian, p.index);
   const same = atlas.points.filter((q) => q.meridian === p.meridian && q.side === p.side).sort((a, b) => a.index - b.index);
   const i = same.findIndex((q) => q.id === id);
   const prev = same[i - 1], next = same[i + 1];
   const mirror = p.side === 'M' ? null : atlas.byId.get(`${p.code}_${p.side === 'L' ? 'R' : 'L'}`);
+  // 这个穴是从一组穴位里点出来的：同组的别的穴还亮着，给个入口回去
+  const group = useNeijing((s) => s.group);
+  const g = group ? groupOf(group) : null;
   return (
     <Frame eyebrow="认识这个穴位" title={p.name_zh} sub={p.name_pinyin}
       tag={`${p.code}${p.side === 'M' ? '' : p.side === 'L' ? ' · 左' : ' · 右'}`} color={m.color} canSolo={false}>
-      <Sec h="所属">{m.en}第 {p.index} 穴{sx ? `，${sx.name}穴${sx.wx ? `（属${sx.wx}）` : ''}${sx.yuan ? '，原穴' : ''}` : ''}</Sec>
-      <dl className="dt-dl">
-        <div><dt>位置</dt><dd className="mono">{p.pos.map((v) => v.toFixed(1)).join(', ')} mm</dd></div>
-        <div><dt>最近骨</dt><dd>{p.nearest_bone}</dd></div>
-        <div><dt>离骨</dt><dd>{p.bone_distance_mm.toFixed(1)} mm</dd></div>
-      </dl>
+      <PointBody p={p} atlas={atlas} />
       <Links>
+        {g && <button type="button" onClick={() => actions.selectGroup(group)}>← 回到{g.around ? '附近的穴' : `「${g.title}」`}</button>}
         {prev && <button type="button" onClick={() => actions.selectPoint(prev.id, true)}>← {prev.code} {prev.name_zh}</button>}
         {mirror && <button type="button" onClick={() => actions.selectPoint(mirror.id, true)}>看另一侧</button>}
         {next && <button type="button" onClick={() => actions.selectPoint(next.id, true)}>{next.code} {next.name_zh} →</button>}
         <button type="button" onClick={() => actions.selectMeridian(p.meridian)}>看整条{m.en}</button>
       </Links>
+    </Frame>
+  );
+}
+
+/**
+ * 一组穴位的卡：按病名找到的讲义处方、按主治找到的穴，或者长按处附近的穴。
+ * 穴位点得动：点了飞过去看它的资料，同组的别的穴照样亮着，看完能回来。
+ */
+function GroupCard({ q }: { q: string }) {
+  const atlas = viewerRef.current?.atlas;
+  const g = groupOf(q);
+  if (!g || !atlas) return null;
+  // 处方、按主治找的：列左侧和中线的那一份（右侧是对称的）；附近的穴不分左右，按远近
+  const one = (code: string) => atlas.byId.get(`${code}_L`) ?? atlas.byId.get(`${code}_M`);
+  const rows: { point: Point; dist: number | null }[] = g.around
+    ? nearPoints(atlas.points, g.around).map(({ point, dist }) => ({ point, dist }))
+    : g.codes.flatMap((code) => { const p = one(code); return p ? [{ point: p, dist: null }] : []; });
+  const side = (p: Point) => (p.side === 'M' ? '' : p.side === 'L' ? ' · 左' : ' · 右');
+  // 点中的地方几乎就在穴上（穴位画在皮肤外一点点）：说“就在这里”，不报几毫米
+  const howFar = (mm: number) => (mm < 5 ? '就在这里' : `${Math.round(mm)} 毫米`);
+  return (
+    <Frame eyebrow={g.around ? '点在这里，附近有' : '按症状找穴'} title={g.title} tag={g.around ? `${rows.length} 个穴` : g.cat} canSolo={false}
+      foot={
+        // 附近的穴不是搜出来的，不用“换个说法”
+        <div className="dt-foot">
+          <button type="button" className="primary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
+          {!g.around && <button type="button" className="secondary" onClick={() => { actions.clear(); document.querySelector<HTMLInputElement>('.ex-search input')?.focus(); }}>换个说法</button>}
+        </div>
+      }>
+      <p className="dt-note">{g.source}。个人学习参考，不用于治疗。</p>
+      {/* 讲义里还有、模型上没有的穴，照实说出来，免得以为处方就这么几个穴 */}
+      {!!g.omitted?.length || !!g.ear ? (
+        <p className="dt-note">讲义里另有{g.omitted?.join('、')}{g.omitted?.length && g.ear ? '，以及 ' : ''}{g.ear ? `${g.ear} 个耳穴` : ''}，模型上没有它们的位置，没有列出来。</p>
+      ) : null}
+      {g.around ? (
+        <section className="dt-sec"><h3>穴位</h3>
+          {rows.length === 0 && <p>这里 9 厘米以内没有穴。</p>}
+          <ol className="dt-near">
+            {rows.map(({ point, dist }) => (
+              <li key={point.id}>
+                <div>
+                  <button type="button" onClick={() => actions.pickFromGroup(point.id)}>{point.name_zh}</button>
+                  <small>{point.code}{side(point)} · {MERIDIAN.get(point.meridian)?.en}</small>
+                  <em>{howFar(dist ?? 0)}</em>
+                </div>
+                <p>{describePoint(point.code)?.indications.slice(0, 2).join('、')}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : (
+        <section className="dt-sec"><h3>穴位<span className="n">{rows.length}</span></h3>
+          <p className="dt-chips">
+            {rows.map(({ point }) => {
+              const m = MERIDIAN.get(point.meridian);
+              return <button key={point.code} type="button" style={{ '--c': m?.color ?? '#ffffff' } as CSSProperties} title={`${m?.en ?? ''} ${point.index}`} onClick={() => actions.pickFromGroup(point.id)}>{point.name_zh}<small>{point.code}</small></button>;
+            })}
+          </p>
+        </section>
+      )}
+      {g.note && (
+        <section className="dt-sec"><h3>证型与随症加减</h3>{g.note.split('\n').map((line) => <p key={line}>{line}</p>)}</section>
+      )}
+    </Frame>
+  );
+}
+
+/** 循行卡：循行的时候顶替经卡。名号和正文是走到的那一站的，最底下一排是循行的控制 */
+function TourCard({ tour }: { tour: TourState }) {
+  const m = MERIDIAN.get(tour.meridian);
+  const atlas = viewerRef.current?.atlas;
+  const p = m && atlas ? atlas.byId.get(`${m.code}${tour.i}_${tour.side}`) : undefined;
+  const total = atlas?.codes.filter((c) => c.meridian === tour.meridian).length ?? 0;
+  const prog = viewerRef.current?.tourProgress ?? 0;
+  if (!m) return null;
+  return (
+    <Frame eyebrow={`循行 · ${m.zh}`} title={p?.name_zh ?? '起程'} sub={p?.name_pinyin}
+      tag={p ? `${p.code}${tour.side === 'M' ? '' : tour.side === 'L' ? ' · 左' : ' · 右'}　${p.index} / ${total}` : undefined}
+      color={m.color} canSolo={false}
+      head={<div className="dt-progress" role="progressbar" aria-label="循行进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(prog * 100)}><i style={{ width: `${Math.max(2, prog * 100)}%`, background: m.color }} /></div>}
+      foot={
+        <div className="dt-foot tour">
+          <button type="button" disabled={prog <= 0} title="上一站 (←)" aria-label="上一站" onClick={() => actions.tourStep(-1)}><SkipBack size={15} /><span>上一个</span></button>
+          <button type="button" className={tour.playing ? 'on' : ''} title={tour.playing ? '暂停 (空格)' : '播放 (空格)'} aria-label={tour.playing ? '暂停' : '播放'} onClick={() => actions.tourPlaying(!tour.playing)}>
+            {tour.playing ? <Pause size={15} /> : <Play size={15} />}<span>{tour.playing ? '暂停' : '播放'}</span>
+          </button>
+          <button type="button" disabled={prog >= 1} title="下一站 (→)" aria-label="下一站" onClick={() => actions.tourStep(1)}><SkipForward size={15} /><span>下一个</span></button>
+          <button type="button" disabled={tour.side === 'M'} title="换到另一侧的线上" aria-label="换边" onClick={() => actions.tourSide(tour.side === 'L' ? 'R' : 'L')}><ArrowLeftRight size={15} /><span>换边</span></button>
+          <button type="button" className="speed" title={`倍速 ${tour.speed} 倍，点一下换一档 (↑ ↓)`} aria-label={`倍速 ${tour.speed} 倍`} onClick={() => actions.tourSpeed(1, true)}><b>{tour.speed}×</b><span>倍速</span></button>
+        </div>
+      }>
+      {p && atlas && <PointBody p={p} atlas={atlas} raw={false} />}
+      {/* 体表走完以后光珠沿内行支入体。写在卡上，走到那一段的时候不用再换卡 */}
+      {INNER[tour.meridian] && <p className="dt-note">穴位走完以后，光珠沿内行支入体：{INNER[tour.meridian].map((x) => x.text).join('；')}。</p>}
     </Frame>
   );
 }
@@ -215,12 +380,14 @@ function StructureCard({ sel }: { sel: Extract<Selection, { kind: 'structure' }>
 
 export function Detail() {
   const sel = useNeijing((s) => s.sel);
+  // 循行的时候顶替经卡：卡片的容器不动，里面换成了走到的那一站，换站的时候不重放进出的动画
+  const tour = useNeijing((s) => s.tour);
   if (!sel) return null;
-  const key = sel.kind === 'zangfu' ? `z:${sel.id}` : sel.kind === 'meridian' ? `m:${sel.id}` : sel.kind === 'point' ? `p:${sel.id}` : `s:${sel.layer}/${sel.name}`;
+  const key = tour ? `t:${tour.meridian}` : sel.kind === 'zangfu' ? `z:${sel.id}` : sel.kind === 'meridian' ? `m:${sel.id}` : sel.kind === 'point' ? `p:${sel.id}` : sel.kind === 'group' ? `g:${sel.q}` : `s:${sel.layer}/${sel.name}`;
   return (
     <aside className="detail" role="dialog" aria-label="详情">
       <div className="detail-in" key={key}>
-        {sel.kind === 'zangfu' ? <ZangfuCard id={sel.id} />
+        {tour ? <TourCard tour={tour} /> : sel.kind === 'group' ? <GroupCard q={sel.q} /> : sel.kind === 'zangfu' ? <ZangfuCard id={sel.id} />
           : sel.kind === 'meridian' ? <MeridianCard code={sel.id} />
           : sel.kind === 'point' ? <PointCard id={sel.id} />
           : <StructureCard sel={sel} />}

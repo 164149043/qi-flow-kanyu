@@ -3,18 +3,22 @@
 // 移植自 Acu361 的 viewer/viewer.ts，渲染部分换成了 Studio 的工作台管线。
 import * as THREE from 'three-next';
 import { OrbitControls } from 'three-next/examples/jsm/controls/OrbitControls.js';
-import type { Atlas, Point } from '../types';
+import type { Atlas, Point, Vec3 } from '../types';
 import { MERIDIANS, ZANGFU_BY_ID, type LayerId } from '../core/tables';
 import { excess, type WxState } from '../core/wuxing';
 import { SKIN_COLOR, WX_COLOR } from '../palette';
 import { DETAIL_BOTTOM, DETAIL_BOTTOM_RATIO, DETAIL_INSET, fitBoxDistance, inSolo, isPart, isRef, shownZangfu, soloKey, viewArea, type Insets, type SoloTarget, type StructRef, type ViewArea } from '../core/solo';
 import { explodeOffset, packWall, type ExplodePiece, type Wall } from '../core/explode';
+import { INNER, pointAt, routeOf, stepOf, tourPlan, type InnerAnchor, type TourPlan, type TourRoute } from '../core/tour';
+import { groupOf, nearPoints } from '../core/find';
 import { loadImage } from '../assets';
-import type { Effects } from '../store';
+import type { Effects, TourState } from '../store';
 import { PointCloud } from './PointCloud';
 import { MeridianLines, type LineState } from './MeridianLines';
 import { Body, type Structure } from './Body';
 import { Studio } from './Studio';
+import { TourLine } from './TourLine';
+import { makeOrb } from './Orb';
 
 export const BODY_CENTER = new THREE.Vector3(0, 865, 0);
 export const BODY_HEIGHT = 1709.5;
@@ -59,7 +63,49 @@ export interface SceneState {
   muscleOpacity: number;
   /** 镜头要不要绕着目标慢慢转 */
   autoRotate: boolean;
+  /** 经络循行；没在循行时是 null */
+  tour: TourState | null;
+  /** 身上亮着的一组穴位（按病名找的处方、按主治找的穴、点中处附近的穴）；记号怎么写见 core/find。没有时是 null */
+  group: string | null;
 }
+
+/**
+ * 循行的运行时状态。每帧都在变，不进页面状态；页面那一份只管循行哪条经、走哪一侧、是不是在播。
+ * cur 是已经走到的那一站，到了才换；从这一站走向下一站的那一路上它不变。
+ */
+interface TourRun {
+  state: TourState;
+  plan: TourPlan;
+  /** 已经走到的那一站：穴位序号 */
+  cur: number;
+  /** 到过的站 */
+  passed: Set<number>;
+  /** 现在在第几条线路上、在这条线路上的位置（弧长，毫米） */
+  leg: number;
+  s: number;
+  /** 前几条是体表上的线路，排在后面的是内行支（没有站，光珠直接走过去） */
+  surface: number;
+  /** 正在走的一段：起点、终点、何时开始、走多久 */
+  from: number; to: number; t0: number; dur: number;
+  moving: boolean;
+  /** 换线路的时候镜头先飞过去，到位了再往前走 */
+  waitCam: boolean;
+  holdUntil: number;
+  /** 全部走完了 */
+  done: boolean;
+  /** 镜头跟不跟着光珠走（用户拖动过镜头就不跟了） */
+  follow: boolean;
+  /** 镜头离光珠多远 */
+  dist: number;
+  /** 上一帧的时间 */
+  last: number;
+}
+/** 循行时镜头离光珠多远（毫米） */
+const TOUR_DISTANCE = 640;
+/** 窄屏上循行卡最高占画面高度的多少（样式里是同一个数）。平时是 core/solo.ts 的 DETAIL_BOTTOM_RATIO */
+const TOUR_BOTTOM_RATIO = 0.62;
+/** 循行走到一站停多久（毫秒，一倍速下）。倍速再按比例缩短 */
+const TOUR_HOLD = 2000;
 
 const merByCode = new Map(MERIDIANS.map((m) => [m.code, m]));
 /** 整个人身连同手脚的范围（世界坐标）。什么结构都没画出来的时候拿它取景 */
@@ -119,6 +165,44 @@ export class Viewer {
   private wall: Wall | null = null;
   /** 鼠标悬停的结构，提亮一点。不进页面状态：每帧都可能变 */
   private hoverStruct: Structure | null = null;
+  /** 亮着的那一组穴位是哪些（穴位编号，分左右）。记号没变就用上一次算的 */
+  private groupSet(q: string | null): Set<string> | null {
+    if (!q) return null;
+    if (this.groupIdSet?.q === q) return this.groupIdSet.ids;
+    const g = groupOf(q);
+    if (!g) return null;
+    const ids = new Set<string>();
+    if (g.around) for (const { point } of nearPoints(this.atlas.points, g.around)) ids.add(point.id);
+    else for (const p of this.atlas.points) if (g.codes.includes(p.code)) ids.add(p.id);
+    this.groupIdSet = { q, ids };
+    return ids;
+  }
+  /** 循行：没在循行时是 null */
+  private tour: TourRun | null = null;
+  /** 循行的线（每条线路一层）和光珠 */
+  private tourLines: TourLine[] = [];
+  private orb: THREE.Object3D | null = null;
+  /** 光珠此刻被不被身体挡着 */
+  private orbSolid = true;
+  /** 开始循行时镜头在哪，结束了飞回去 */
+  private tourHome: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  /** 循行时镜头相对光珠的方向 */
+  private tourDir = new THREE.Vector3(0, 0.25, 1);
+  /** 停站时排下的定时器：停够了叫醒一帧 */
+  private tourTimer = 0;
+  /** 亮着的那一组穴位换成哪一份了（穴位编号，分左右）。记号没变就不重算 */
+  private groupIdSet: { q: string; ids: Set<string> } | null = null;
+  /** 选中一条经时画着的内行支（虚线，左右各几条）。循行的时候不单独画：它在循行的线路里 */
+  private innerLines: TourLine[] = [];
+  private innerKey = '';
+  /** 这一会儿鼠标是不是按在画布上。轨道控制在滚轮和拖动时发的是同一个“开始”，靠它分清楚 */
+  private pointerHeld = false;
+  private onPointerUp = () => { this.pointerHeld = false; };
+  /** 每条线路显示用的点（皮肤显示时，遮挡件下面的点用挪到遮挡件表面上的那个） */
+  private tourDisp: Vec3[][] = [];
+  private _raw = new THREE.Vector3();
+  private _n = new THREE.Vector3();
+  private _want = new THREE.Vector3();
   /** 算遮挡让路时投角点用的临时向量（四维的：要留着投影后的 w 好除） */
   private _v4 = new THREE.Vector4();
   private _v3 = new THREE.Vector3();
@@ -128,6 +212,12 @@ export class Viewer {
   onOcclude: () => void = () => {};
   /** 各层的加载进度，界面上的进度条用 */
   onLayer: (id: LayerId, f: number, state: 'idle' | 'loading' | 'ready' | 'error') => void = () => {};
+  /** 循行走到了一站（穴位序号）。界面跟着换卡片 */
+  onTourArrive: (index: number) => void = () => {};
+  /** 循行全部走完 */
+  onTourEnd: () => void = () => {};
+  /** 循行里用户拖了镜头：停下来，不再跟着走 */
+  onTourPause: () => void = () => {};
 
   constructor(readonly canvas: HTMLCanvasElement, readonly atlas: Atlas, initial: SceneState) {
     this.last = initial;
@@ -147,7 +237,10 @@ export class Viewer {
     c.autoRotateSpeed = 0.65;
     c.target.copy(BODY_CENTER);
     c.addEventListener('change', () => this.requestRender());
-    c.addEventListener('start', () => { this.tween = null; this.soloMoved = true; });
+    c.addEventListener('start', () => { this.tween = null; this.soloMoved = true; this.tourInterrupt(); });
+    // 捕获阶段先于轨道控制自己的监听：它一动就报“用户动了镜头”，那时要已经知道鼠标按着没有
+    canvas.addEventListener('pointerdown', () => { this.pointerHeld = true; }, { capture: true });
+    window.addEventListener('pointerup', this.onPointerUp);
     this.controls = c;
 
     this.body = new Body(atlas.body, this.studio);
@@ -157,6 +250,8 @@ export class Viewer {
       if (state !== 'ready') return;
       // 新到的结构要按当前的选中状态和旺衰上色；墙上有它的一格，排墙要重来
       this.syncColors(this.last); this.wall = null;
+      // 脏腑层到了，选中着的经的内行支这才连得到脏腑上
+      this.innerKey = ''; this.syncInner(this.last);
       if (this.last.explode > 0) this.applyExplode(this.last.explode, !!this.last.solo);
       this.requestRender();
       // 单独查看的目标所在的层到了：补上取景
@@ -220,8 +315,8 @@ export class Viewer {
   /** 没被挡住的那一块。详情卡开着的时候把它占的那一条也让出来 */
   private areaFor(): ViewArea {
     const right = (this.insets.right ?? 0) + (this.detailOn && this.detailSide === 'right' ? DETAIL_INSET : 0);
-    // 窄屏的详情卡贴在拆解条上面，最高占画面高度的 46%（数字见 core/solo.ts）
-    const bottom = this.detailOn && this.detailSide === 'bottom' ? Math.max(this.insets.bottom ?? 0, this.height * DETAIL_BOTTOM_RATIO + DETAIL_BOTTOM) : this.insets.bottom ?? 0;
+    // 窄屏的详情卡贴在拆解条上面，最高占画面高度的 46%（数字见 core/solo.ts）；循行卡高一些
+    const bottom = this.detailOn && this.detailSide === 'bottom' ? Math.max(this.insets.bottom ?? 0, this.height * (this.tour ? TOUR_BOTTOM_RATIO : DETAIL_BOTTOM_RATIO) + DETAIL_BOTTOM) : this.insets.bottom ?? 0;
     return viewArea(this.width, this.height, { ...this.insets, right, bottom });
   }
   /** 详情卡出进来、收回去：取景的区域变了，画面横着挪过去。机器不动 */
@@ -247,15 +342,17 @@ export class Viewer {
     if (colors || a.skinOpacity !== b.skinOpacity) this.body.setSkinOpacity(b.skinOpacity);
     if (colors || a.muscleOpacity !== b.muscleOpacity) this.body.setMuscleOpacity(b.muscleOpacity);
     // 详情卡出进来、收回去（选中了东西就有）。要排在单独查看的取景前面：取景得知道右边让出了多少
-    const detail = !!(b.solo || b.zangfu || b.meridian || b.pointId || b.structure);
+    const detail = !!(b.solo || b.zangfu || b.meridian || b.pointId || b.structure || b.group);
     if (detail !== this.detailOn) this.setDetail(detail, true);
     // 单独查看的进入、退出、换目标、换部件。第一次推进状态时不飞镜头
     const soloChanged = colors || a.solo !== b.solo || a.structure !== b.structure;
     if (soloChanged) this.applySolo(b, a.solo, !force);
     // 拆解：进度变了，或者进出了单独查看（单独查看时结构都回到原位）
     if (soloChanged || a.explode !== b.explode) this.applyExplode(b.explode, !!b.solo);
+    // 循行：开始、结束、暂停、继续、换边
+    if (a.tour !== b.tour) this.applyTour(b.tour);
     if (colors || a.zangfu !== b.zangfu || a.meridian !== b.meridian || a.hoverMeridian !== b.hoverMeridian || a.duty !== b.duty
-      || a.solo !== b.solo || a.structure !== b.structure || a.explode !== b.explode
+      || a.solo !== b.solo || a.structure !== b.structure || a.explode !== b.explode || a.tour !== b.tour || a.group !== b.group
       || a.pointId !== b.pointId || a.wuxing !== b.wuxing || a.showPoints !== b.showPoints || a.showLines !== b.showLines) {
       this.syncColors(b); colors = true;
     }
@@ -264,6 +361,7 @@ export class Viewer {
       this.studio.setEffects(b.effects, 16);
     }
     if (force || a.autoRotate !== b.autoRotate) this.setAutoRotate(b.autoRotate);
+    this.syncInner(b);
     this.last = b;
     this.requestRender();
   }
@@ -399,6 +497,13 @@ export class Viewer {
   focusSelection() {
     const s = this.last;
     if (s.pointId) { this.focusPointById(s.pointId); return; }
+    // 亮着的一组穴位：全装进画面
+    if (s.group) {
+      const ids = this.groupSet(s.group), box = new THREE.Box3();
+      if (ids) for (const p of this.atlas.points) if (ids.has(p.id)) box.expandByPoint(new THREE.Vector3(...p.pos));
+      if (!box.isEmpty()) this.frameBox(box, true, undefined, 0.92);
+      return;
+    }
     let list: Structure[] = [];
     if (s.solo) {
       const part = this.partOf(s);
@@ -447,10 +552,15 @@ export class Viewer {
     const part = this.partOf(s);
     // 平时选中的一个结构（不是整个脏腑）
     const picked = !s.solo && s.structure ? s.structure : null;
-    // 当令的经所属的脏腑。心包没有实体，用心脏代替
-    const dutyMer = !zf && s.duty ? merByCode.get(s.duty) : undefined;
+    // 当令的经所属的脏腑。心包没有实体，用心脏代替。亮着一组穴位的时候，当令的先不亮，免得混进去
+    const dutyMer = !zf && s.duty && !s.group ? merByCode.get(s.duty) : undefined;
     const dutyZf = dutyMer ? (dutyMer.zangfu === 'xinbao' ? 'xin' : dutyMer.zangfu) : null;
     const dutyWx = dutyMer?.wx ?? null;
+    // 选中一条经：它属、络的脏腑（相表里的那一对）亮起来，和内行支的虚线对着看。
+    // 心包没有实体，算在心脏头上；三焦没有实体，不算
+    const selMer = !zf && s.meridian ? merByCode.get(s.meridian) : undefined;
+    const relOf = (id: string) => (id === 'xinbao' ? 'xin' : id === 'sanjiao' ? '' : id);
+    const merRel = selMer?.zangfu ? new Set([relOf(selMer.zangfu), relOf(ZANGFU_BY_ID.get(selMer.zangfu)?.paired ?? '')].filter(Boolean)) : null;
     for (const st of this.body.structures) {
       st.show.copy(st.color);
       let dim = 0, glowK = 0;
@@ -471,6 +581,8 @@ export class Viewer {
           // 这一脏所主的那一层整体染上它的五行色
           wxColor.set(WX_COLOR[zf.wx]); st.show.lerp(wxColor, 0.55); st.glow.copy(wxColor); glowK = 0.25;
         } else dim = st.layer === 'organ' ? 0.62 : 0.45;
+      } else if (merRel && st.zangfu && merRel.has(st.zangfu)) {
+        wxColor.set(selMer?.wx ? WX_COLOR[selMer.wx] : '#f4f0e8'); st.glow.copy(wxColor); glowK = 0.55;
       } else if (dutyZf && dutyWx && st.zangfu === dutyZf) {
         wxColor.set(WX_COLOR[dutyWx]); st.glow.copy(wxColor); glowK = 0.45;
       }
@@ -508,8 +620,10 @@ export class Viewer {
       else if (zf) {
         ls = m.zangfu === zf.id ? 2 : 0.5;
         if (ls === 2 && zf.wx) emphasis = new THREE.Color(WX_COLOR[zf.wx]);
-      } else if (s.duty) ls = m.code === s.duty ? 2 : 0.5;
+      } else if (s.duty && !s.group) ls = m.code === s.duty ? 2 : 0.5;
       if (bare) ls = 0;
+      // 循行：只留这一条经的暗线当底，走过的那段由循行线亮着画出来；别的经先收起来
+      if (this.tour) ls = m.code === this.tour.state.meridian ? (bare ? 0 : 0.5) : 0;
       this.lines.setState(m.code, ls, dim, emphasis);
     }
 
@@ -517,17 +631,32 @@ export class Viewer {
     const P = this.points, pts = this.atlas.points;
     const C = P.colors, S = P.sizes, F = P.flags;
     const zangOfMer = new Map(MERIDIANS.map((m) => [m.code, m.zangfu]));
+    const tour = this.tour;
+    // 亮着的那一组穴位：按病名找的处方、按主治找的穴，或者点中处附近的穴。组里的放大一点，其余的压暗
+    const grp = this.groupSet(s.group);
     for (let i = 0; i < pts.length; i++) {
       const m = pts[i].meridian;
-      const focused = s.meridian === m || (!s.meridian && !!zf && zangOfMer.get(m) === zf.id) || (!s.meridian && !zf && s.duty === m);
-      const dimmed = (s.meridian || s.hoverMeridian || zf || s.duty) && !focused;
+      const inGroup = grp !== null && grp.has(pts[i].id);
+      const focused = s.meridian === m || (!s.meridian && !!zf && zangOfMer.get(m) === zf.id) || (!s.meridian && !zf && !grp && s.duty === m) || inGroup;
+      const dimmed = (s.meridian || s.hoverMeridian || zf || s.duty || grp !== null) && !focused;
       const sel = s.pointId === pts[i].id;
       const c = this.baseColors[i];
       if (dimmed && !sel) { C[i * 3] = c.r + (dim.r - c.r) * 0.72; C[i * 3 + 1] = c.g + (dim.g - c.g) * 0.72; C[i * 3 + 2] = c.b + (dim.b - c.b) * 0.72; }
       else { C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b; }
       // 穴位。单独查看、拆解的时候不画
-      S[i] = !s.showPoints || bare ? 0 : sel ? 1 : i === this.hoverPoint ? 1.4 : focused ? 1.2 : dimmed ? 0.62 : 1;
+      S[i] = !s.showPoints || bare ? 0 : sel ? 1 : i === this.hoverPoint ? 1.4 : inGroup ? 1.25 : focused ? 1.2 : dimmed ? 0.62 : 1;
       F[i] = sel ? 1 : 0;
+      // 循行：只留这条经这一侧的穴。走到的那一站带上选中的环，到过的亮着，没到的先暗着
+      if (tour) {
+        const mine = !bare && m === tour.state.meridian && pts[i].side === tour.state.side;
+        if (!mine) S[i] = 0;
+        else if (pts[i].index === tour.cur) { S[i] = 1; F[i] = 1; }
+        else {
+          const passed = tour.passed.has(pts[i].index);
+          S[i] = passed ? 1.2 : 0.6;
+          if (!passed) { C[i * 3] = c.r * 0.55; C[i * 3 + 1] = c.g * 0.55; C[i * 3 + 2] = c.b * 0.55; }
+        }
+      }
     }
     P.commit();
   }
@@ -541,6 +670,386 @@ export class Viewer {
   }
   get hoverPointIndex() { return this.hoverPoint; }
 
+  // ---------------------------------------------------------------- 循行
+  /** 循行的站序里走到了百分之几（界面上的进度条用） */
+  get tourProgress(): number {
+    const T = this.tour;
+    if (!T) return 0;
+    const n = T.plan.order.length;
+    return n > 1 ? T.plan.order.indexOf(T.cur) / (n - 1) : 1;
+  }
+
+  private applyTour(next: TourState | null) {
+    const T = this.tour;
+    if (!next) { if (T) this.endTour(); return; }
+    // 新开一段、换边、走完了再播：都重新搭
+    if (!T || T.state.meridian !== next.meridian) { this.dropTour(); this.beginTour(next); return; }
+    if (T.state.side !== next.side) { const cur = T.cur; this.dropTour(); this.beginTour(next, cur); return; }
+    if (next.playing && T.done) { this.dropTour(); this.beginTour(next); return; }
+    // 停下之后接着播：镜头回到光珠上
+    if (next.playing && !T.state.playing) T.follow = true;
+    if (next.speed !== T.state.speed) this.tourRespeed(T, next.speed);
+    T.state = next;
+    this.armTour();
+  }
+
+  /**
+   * 停在站上的时候画面是不画的（按需渲染），得有人记得“停够了没有”：
+   * 排一个定时器，到点叫醒一帧。走动着、或者没在播的时候不用排。
+   */
+  private armTour() {
+    if (this.tourTimer) { clearTimeout(this.tourTimer); this.tourTimer = 0; }
+    const T = this.tour;
+    if (!T || !T.state.playing || T.done || T.moving) return;
+    this.tourTimer = window.setTimeout(() => { this.tourTimer = 0; this.requestRender(); }, Math.max(0, T.holdUntil - performance.now()) + 16);
+  }
+
+  /** 开始循行。keep 给了就站在那一站上（换边的时候用），不然从第一站开始 */
+  private beginTour(t: TourState, keep?: number) {
+    const mer = this.atlas.meridians[t.meridian];
+    const base = tourPlan(t.meridian, mer?.lines[t.side] ?? [], (i) => this.atlas.byId.get(`${t.meridian}${i}_${t.side}`)?.pos ?? null);
+    if (!base || !base.routes.length) return;
+    const surface = base.routes.length;
+    // 脏腑层开着的话，体表走完接着走内行支：从经入体的地方连到它属、络的脏腑
+    const inner = t.side !== 'M' && this.last.layers.organ ? this.innerRoutes(t.meridian, t.side) : [];
+    const plan: TourPlan = { routes: [...base.routes, ...inner], order: base.order };
+    const color = new THREE.Color(merByCode.get(t.meridian)?.color ?? '#ffffff');
+    const W = Math.round(this.width * this.dpr), H = Math.round(this.height * this.dpr);
+    this.tourDisp = [];
+    this.tourLines = plan.routes.map((r, ri) => {
+      // 遮挡件下面的采样点，皮肤显示时用挪到遮挡件表面上的那个位置。内行支在身体里，没有这一说
+      const moved: (Vec3 | null)[] = ri < surface ? r.src.map((s) => {
+        if (!s) return null;
+        const row = this.atlas.lift.lines[t.meridian]?.[t.side]?.[s[0]]?.find((x) => x[0] === s[1]);
+        return row ? [row[1], row[2], row[3]] : null;
+      }) : [];
+      this.tourDisp.push(r.pts.map((p, k) => moved[k] ?? p));
+      const l = new TourLine(r.pts, moved, color, ri >= surface);
+      l.setResolution(W, H, this.dpr);
+      l.setLifted(this.liftOn);
+      this.overlayRoot.add(l.line);
+      return l;
+    });
+    this.orb = makeOrb(color);
+    this.overlayRoot.add(this.orb);
+    // 镜头：记下现在在哪儿，循行结束了飞回来。换边、走完了重播也会到这里来，那两次不记，不然记下的是半路上的镜头
+    this.tourHome ??= this.tween ? { pos: this.tween.p1.clone(), target: this.tween.q1.clone() } : { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    const T: TourRun = { state: t, plan, surface, cur: -1, passed: new Set(), leg: 0, s: 0, from: 0, to: 0, t0: 0, dur: 0, moving: false, waitCam: false, holdUntil: Infinity, done: false, follow: true, dist: TOUR_DISTANCE, last: performance.now() };
+    this.tour = T;
+    this.area = this.areaFor();
+    this.tourStand(T, keep !== undefined && plan.order.includes(keep) ? keep : plan.order[0]);
+    this.drawTour(T);
+    this.syncColors(this.last);
+    this.tourLook(T, true);
+    // 回调放到微任务里：界面会据此改页面状态，那会把状态再推进来一次，不能在搭到一半的时候进来
+    queueMicrotask(() => { if (this.tour === T) this.onTourArrive(T.cur); });
+    this.armTour();
+    this.requestRender();
+  }
+
+  /** 结束循行：线和光珠收走，镜头飞回开始循行之前的位置 */
+  private endTour() {
+    const home = this.tourHome;
+    this.dropTour();
+    this.tourHome = null;
+    this.area = this.areaFor();
+    this.syncColors(this.last);
+    if (home) this.flyTo(home.target, home.pos, true); else this.setView('home');
+    this.requestRender();
+  }
+
+  private dropTour() {
+    if (this.tourTimer) { clearTimeout(this.tourTimer); this.tourTimer = 0; }
+    for (const l of this.tourLines) { this.overlayRoot.remove(l.line); l.dispose(); }
+    this.tourLines = [];
+    this.tourDisp = [];
+    if (this.orb) { this.overlayRoot.remove(this.orb); this.orb = null; }
+    this.tour = null;
+  }
+
+  /** 让光珠直接站到某一站上，不走过去 */
+  private tourStand(T: TourRun, index: number) {
+    const leg = T.plan.routes.findIndex((r) => r.stops.some((s) => s.index === index));
+    if (leg < 0) return;
+    const stop = T.plan.routes[leg].stops.find((s) => s.index === index)!;
+    T.leg = leg; T.s = stop.s; T.cur = index; T.moving = false; T.waitCam = false;
+    T.holdUntil = performance.now() + TOUR_HOLD / T.state.speed;
+    T.passed = new Set(T.plan.order.slice(0, T.plan.order.indexOf(index) + 1));
+  }
+
+  /** 循行里走到上一站、下一站。走过去，到了停住（停着还是接着播由页面状态定） */
+  tourStep(dir: 1 | -1) {
+    const T = this.tour;
+    if (!T) return;
+    const target = stepOf(T.plan.order, T.cur, dir);
+    if (target < 0) return;
+    const leg = T.plan.routes.findIndex((r) => r.stops.some((s) => s.index === target));
+    if (leg < 0) return;
+    const route = T.plan.routes[leg];
+    const k = route.stops.findIndex((s) => s.index === target);
+    const jumped = leg !== T.leg;
+    // 同一条线路上从现在的位置走过去；换了线路，从这一站的前一站（前面没有就是线路的起点）走过去
+    T.from = jumped ? (k > 0 ? route.stops[k - 1].s : 0) : T.s;
+    T.leg = leg;
+    if (jumped) T.s = T.from;
+    T.to = route.stops[k].s;
+    T.dur = this.tourDur(T, T.from, T.to);
+    T.moving = true; T.waitCam = jumped; T.t0 = performance.now();
+    T.done = false; T.follow = true;
+    this.armTour();
+    if (jumped) { this.drawTour(T); this.tourLook(T, true); }
+    this.requestRender();
+  }
+
+  /** 这一段走多久（毫秒）：约每秒 330 毫米，再近的站也走上小半秒，再长也不拖过四秒；按倍速加快 */
+  private tourDur(T: TourRun, from: number, to: number): number {
+    return Math.max(120, THREE.MathUtils.clamp((Math.abs(to - from) / 330) * 1000, 340, 4200) / T.state.speed);
+  }
+
+  /** 倍速换了：正停着的站剩下的时间、正走着的这一段剩下的路，都按新的快慢接着走，不从头来 */
+  private tourRespeed(T: TourRun, speed: number) {
+    const k = T.state.speed / speed, now = performance.now();
+    T.holdUntil = now + (T.holdUntil - now) * k;
+    T.dur *= k;
+    T.t0 = now - (now - T.t0) * k;
+  }
+
+  /** 到站了：记下这是哪一站，停一会儿 */
+  private tourArrive(T: TourRun, now: number) {
+    const route = T.plan.routes[T.leg];
+    // 内行支走到头了：它没有站，不停，接着看后面还有没有线路
+    if (!route.stops.length) { this.tourAdvance(T, now); return; }
+    let stop = route.stops[0];
+    for (const s of route.stops) if (Math.abs(s.s - T.s) < Math.abs(stop.s - T.s)) stop = s;
+    T.cur = stop.index;
+    T.holdUntil = now + TOUR_HOLD / T.state.speed;
+    T.passed = new Set(T.plan.order.slice(0, T.plan.order.indexOf(stop.index) + 1));
+    this.syncColors(this.last);
+    this.armTour();
+    this.onTourArrive(stop.index);
+  }
+
+  /** 这一站停够了：去下一站。返回真 = 动起来了 */
+  private tourAdvance(T: TourRun, now: number): boolean {
+    this.armTour();
+    const route = T.plan.routes[T.leg];
+    const k = route.stops.findIndex((s) => s.index === T.cur);
+    // 这条线路上后面还有站
+    if (k >= 0 && k + 1 < route.stops.length) {
+      T.from = T.s; T.to = route.stops[k + 1].s; T.dur = this.tourDur(T, T.from, T.to);
+      T.moving = true; T.waitCam = false; T.t0 = now;
+      return true;
+    }
+    // 这条线路走完了，换下一条：光珠落到那条线路的起点上，镜头飞过去，到位了再起步
+    if (T.leg + 1 < T.plan.routes.length) {
+      T.leg++;
+      const next = T.plan.routes[T.leg];
+      // 内行支没有站，一口气走到头
+      T.from = 0; T.s = 0; T.to = next.stops[0]?.s ?? next.total; T.dur = this.tourDur(T, 0, T.to);
+      T.moving = true; T.waitCam = true;
+      this.drawTour(T);
+      this.tourLook(T, true);
+      return true;
+    }
+    // 全走完了
+    T.done = true;
+    this.onTourEnd();
+    return false;
+  }
+
+  /** 每帧：光珠往前走、镜头跟着。返回真 = 还在动，下一帧接着画 */
+  private updateTour(now: number): boolean {
+    const T = this.tour;
+    if (!T) return false;
+    let more = false;
+    if (T.moving) {
+      if (T.waitCam && !this.tween) { T.waitCam = false; T.t0 = now; }
+      if (!T.waitCam) {
+        const k = Math.min(1, (now - T.t0) / T.dur);
+        T.s = T.from + (T.to - T.from) * ease(k);
+        if (k >= 1) { T.moving = false; this.tourArrive(T, now); }
+        more = true;
+      }
+    } else if (T.state.playing && !T.done && now >= T.holdUntil) {
+      more = this.tourAdvance(T, now) || more;
+    }
+    this.drawTour(T);
+    if (T.follow && !this.tween) more = this.tourFollow(T, now) || more;
+    T.last = now;
+    return more;
+  }
+
+  /** 线亮到哪儿、光珠在哪儿 */
+  private drawTour(T: TourRun) {
+    T.plan.routes.forEach((r, i) => this.tourLines[i]?.setProgress(i < T.leg ? 1 : i > T.leg ? 0 : r.total > 0 ? T.s / r.total : 1));
+    if (this.orb) {
+      // 皮肤显示着的时候，遮挡件下面的那一截画在遮挡件表面上，光珠也跟着挪上去
+      const route = T.plan.routes[T.leg];
+      this.orb.position.copy(this.tourPoint(this.body.skinShown ? this.tourDisp[T.leg] : route.pts, route, T.s));
+      // 走到内行支上，光珠在脏腑里头：不再被挡，隔着身体也看得见
+      const solid = T.leg < T.surface;
+      if (solid !== this.orbSolid) {
+        this.orbSolid = solid;
+        this.orb.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = solid; m.needsUpdate = true; } });
+      }
+    }
+  }
+
+  /** 线路上弧长 s 处光珠该在的位置：线上那个点，再顺着皮肤的朝向往外抬一点 */
+  private tourPoint(disp: Vec3[], route: TourRoute, s: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const d = pointAt({ ...route, pts: disp }, s);
+    const r = pointAt(route, s);
+    out.set(d[0], d[1], d[2]);
+    return out.addScaledVector(this.tourNormal(this._raw.set(r[0], r[1], r[2])), 9);
+  }
+
+  /**
+   * 循行的镜头该从哪一边看线上的这一点：体表上的照皮肤的法线；内行支上的点在身体里，没有朝向可说，
+   * 从这条内行支入体那一面的正对面看（前或后，整条线一个方向，不然半路得绕身体一圈），隔着半透明的身体看得见光珠和虚线。
+   */
+  private tourLookDir(T: TourRun, p: Vec3): THREE.Vector3 {
+    if (T.leg < T.surface) return this.tourNormal(this._raw.set(p[0], p[1], p[2]));
+    const entry = T.plan.routes[T.leg].pts[0];
+    return this._n.set(0, 0.2, entry[2] < -20 ? -1 : 1).normalize();
+  }
+
+  /**
+   * 循行的镜头该从哪一边看身上的一点：皮肤的法线。拿不到（皮肤没画出来）就按部位估一个。
+   * 躯干正中别从正侧面看，那里被胳膊和另一条腿挡着；会阴一带挨着的是腿根的皮，法线指向侧面，
+   * 这儿直接定成从偏下往上看：会阴从前方正对着（从后面看被臀部挡住），长强从后面（它在尾骨尖下）。
+   */
+  private tourNormal(p: THREE.Vector3): THREE.Vector3 {
+    if (Math.abs(p.x) < 60 && p.y > 650 && p.y < 800) {
+      return this._n.set(Math.sign(p.x) * 0.12, -0.3, p.z < -80 ? -0.95 : 0.95).normalize();
+    }
+    const n = this.body.normalAt(p) ?? this.roughNormal(p, this._n);
+    if (Math.abs(p.x) < 130 && p.y < 1000) n.x *= 0.25;
+    // 上臂、前臂：内侧的穴挨着躯干，皮肤的法线指向身体里侧，顺着它看镜头就落到了躯干另一边，被身体挡住。
+    // 这一段一律从外侧的前方或者后方看：前还是后照法线来，侧向的分量改成朝手臂所在的这一边
+    const ax = Math.abs(p.x);
+    if (ax > 120 && ax < 340 && p.y > 830 && p.y < 1520) {
+      n.x = Math.sign(p.x) * 0.35;
+      n.z = Math.sign(n.z || 1) * Math.max(0.75, Math.abs(n.z));
+    }
+    return n.normalize();
+  }
+
+  /**
+   * 镜头跟着光珠走。返回真 = 还在走，或者还没贴上去。
+   * 方向顺着这一处皮肤的朝向，再混一点现在的方向和一点从上往下，经线绕到身体另一侧时镜头也慢慢转过去。
+   */
+  private tourFollow(T: TourRun, now: number): boolean {
+    const orb = this.orb;
+    if (!orb) return false;
+    const dt = Math.max(0.001, Math.min(0.05, (now - T.last) / 1000));
+    const cam = this.camera, target = this.controls.target;
+    // 镜头跟得紧不紧跟着倍速走：快了要追得上光珠，慢了跟得柔一些
+    const quick = Math.min(4, T.state.speed);
+    // 滚过轮的话，离光珠多远按滚过之后的算
+    T.dist = THREE.MathUtils.clamp(cam.position.distanceTo(target), 180, 3600);
+    const left = target.distanceTo(orb.position);
+    target.lerp(orb.position, 1 - Math.exp(-dt * 7 * quick));
+    const r = pointAt(T.plan.routes[T.leg], T.s);
+    this._want.copy(this.tourLookDir(T, r)).multiplyScalar(0.7).addScaledVector(this.tourDir, 0.5);
+    this._want.y = Math.max(-0.1, this._want.y + 0.16);
+    this.tourDir.lerp(this._want.normalize(), 1 - Math.exp(-dt * 3 * quick)).normalize();
+    cam.position.copy(target).addScaledVector(this.tourDir, T.dist);
+    return T.moving || left > 0.8;
+  }
+
+  /** 把镜头挪到光珠跟前，顺着的方向和跟随时用的是同一个 */
+  private tourLook(T: TourRun, animate: boolean) {
+    const orb = this.orb;
+    if (!orb) return;
+    const r = pointAt(T.plan.routes[T.leg], T.s);
+    const cur = this.camera.position.clone().sub(this.controls.target);
+    this.tourDir.copy(this.tourLookDir(T, r)).multiplyScalar(0.7);
+    if (cur.lengthSq() > 1) this.tourDir.addScaledVector(cur.normalize(), 0.35);
+    this.tourDir.y = Math.max(-0.1, this.tourDir.y + 0.16);
+    this.tourDir.normalize();
+    this.flyTo(orb.position.clone(), orb.position.clone().addScaledVector(this.tourDir, T.dist), animate);
+  }
+
+  /** 皮肤没画出来的时候拿不到皮肤的法线：按这一点在身上的部位，估一个看得见它的方向 */
+  private roughNormal(p: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    const side = Math.sign(p.x) || 1;
+    // 上肢：从外侧看
+    if (Math.abs(p.x) > 165 && p.y > 850 && p.y < 1500) out.set(side, 0.15, 0.35);
+    else out.set(side * 0.35, 0.2, p.z < -35 ? -1 : 1);
+    return out.normalize();
+  }
+
+  /** 轨道控制报“用户动了镜头”。拖动：循行停下，镜头不再跟着光珠；滚轮只改远近，不用管 */
+  private tourInterrupt() {
+    const T = this.tour;
+    if (!T || !this.pointerHeld) return;
+    T.follow = false;
+    if (T.state.playing) T.state = { ...T.state, playing: false };
+    this.onTourPause();
+  }
+
+  // ---------------------------------------------------------------- 内行支
+  /**
+   * 一条经的内行支排成线路。穴位取这一侧的（中线上的穴只有一份），脏腑取它在器官层里全部成员的中心；
+   * 有一个点取不到（比如脏腑层还没加载完），这一条就不画。
+   */
+  private innerRoutes(code: string, side: 'L' | 'R'): TourRoute[] {
+    const out: TourRoute[] = [];
+    for (const { path } of INNER[code] ?? []) {
+      const at: THREE.Vector3[] = [];
+      for (const a of path) {
+        const p = this.innerAnchor(a, side);
+        if (!p) { at.length = 0; break; }
+        at.push(p);
+      }
+      if (at.length < 2) continue;
+      out.push(routeOf(new THREE.CatmullRomCurve3(at, false, 'centripetal').getPoints(at.length * 16).map((v) => v.toArray() as Vec3)));
+    }
+    return out;
+  }
+
+  /** 内行支上的一个锚点在哪儿 */
+  private innerAnchor(a: InnerAnchor, side: 'L' | 'R'): THREE.Vector3 | null {
+    if ('pt' in a) {
+      const p = this.atlas.byId.get(`${a.pt}_${side}`) ?? this.atlas.byId.get(`${a.pt}_M`);
+      return p ? new THREE.Vector3(...p.pos) : null;
+    }
+    // 心包没有实体，用心脏；三焦没有实体，数据里不拿它当锚点
+    const key = a.organ === 'xinbao' ? 'xin' : a.organ;
+    const list = this.body.byLayer.organ.filter((s) => s.zangfu === key);
+    if (!list.length) return null;
+    this.body.structGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const s of list) box.expandByObject(s.mesh);
+    return box.getCenter(new THREE.Vector3());
+  }
+
+  /**
+   * 选中一条经：把它的内行支画出来（左右各几条虚线），和亮起来的属、络脏腑对着看。
+   * 循行的时候不单独画（它在循行的线路里）；拆解着、单独查看、脏腑层没开的时候也不画。
+   */
+  private syncInner(s: SceneState) {
+    const want = !s.tour && s.meridian && s.layers.organ && !s.solo && s.explode <= 2 ? s.meridian : '';
+    if (want === this.innerKey) return;
+    this.innerKey = want;
+    for (const l of this.innerLines) { this.overlayRoot.remove(l.line); l.dispose(); }
+    this.innerLines = [];
+    if (!want) return;
+    // 用这条经自己的颜色（五行色里金是浅色，在深底上看不出来），提亮一点，跟循行线的亮法一样
+    const color = new THREE.Color(merByCode.get(want)?.color ?? '#ffffff').lerp(new THREE.Color('#ffffff'), 0.25);
+    const W = Math.round(this.width * this.dpr), H = Math.round(this.height * this.dpr);
+    for (const side of ['L', 'R'] as const) {
+      for (const r of this.innerRoutes(want, side)) {
+        const l = new TourLine(r.pts, [], color, true);
+        l.setProgress(0, false);
+        l.setResolution(W, H, this.dpr);
+        this.overlayRoot.add(l.line);
+        this.innerLines.push(l);
+      }
+    }
+    if (this.innerLines.length) this.requestRender();
+  }
+
   private updateLift() {
     const on = this.body.skinShown;
     if (on === this.liftOn) return;
@@ -549,6 +1058,7 @@ export class Viewer {
     pts.forEach((p, i) => P.set(on ? (this.atlas.lift.points[p.id] ?? p.pos) : p.pos, i * 3));
     this.points.setPositions(P);
     this.lines.setLifted(on);
+    for (const l of this.tourLines) l.setLifted(on);
   }
 
   // ---------------------------------------------------------------- 镜头
@@ -561,6 +1071,8 @@ export class Viewer {
     this.applyLens();
     this.studio.setSize(Math.round(w * dpr), Math.round(h * dpr), dpr);
     this.lines.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
+    for (const l of this.tourLines) l.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
+    for (const l of this.innerLines) l.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
     this.area = this.areaFor();
     // 单独查看时用户还没动过镜头的话，窗口大小一变就重新取景，目标不会跑到面板底下
     if (this.solo && this.last.solo && !this.soloMoved) this.frameSolo(this.last.solo, this.partOf(this.last), false);
@@ -634,6 +1146,20 @@ export class Viewer {
     this.requestRender();
   }
 
+  /**
+   * 从画面上的一点往身上打一条线，打在皮肤或者遮挡件表面上的地方（世界坐标）；打不到返回 null。
+   * 长按找穴用：拿打中的地方找离它最近的几个穴。
+   */
+  surfacePoint(x: number, y: number): THREE.Vector3 | null {
+    const targets = this.body.surface();
+    if (!targets.length) return null;
+    this.camera.updateMatrixWorld();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1), this.camera);
+    const hit = ray.intersectObjects(targets, true)[0];
+    return hit ? hit.point.clone() : null;
+  }
+
   /** 第 i 个穴位现在的世界坐标（皮肤显示时，遮挡件下面的穴位在遮挡件表面） */
   pointPosition(i: number) {
     const P = this.points.positions;
@@ -657,9 +1183,10 @@ export class Viewer {
     // 这一帧跑完之前 this.raf 保持着不是 0：轨道控制在帧里发的 change 事件也会来要求重画，挡住它另排一帧。
     // 以前一进来就清零，帧里排一个、末尾又排一个，下一帧变两个、再下一帧变四个——
     // 自动旋转一开半秒就卡死，拖动一下白画八百多帧
+    const now = performance.now();
     let more = false;
     if (this.tween) {
-      const k = Math.min(1, (performance.now() - this.tween.t0) / this.tween.dur); const e = ease(k);
+      const k = Math.min(1, (now - this.tween.t0) / this.tween.dur); const e = ease(k);
       this.controls.target.lerpVectors(this.tween.q0, this.tween.q1, e);
       // 沿着绕目标的弧线走，不从身体里穿过去
       const a = this.tween.p0.clone().sub(this.tween.q0), b = this.tween.p1.clone().sub(this.tween.q1);
@@ -669,6 +1196,8 @@ export class Viewer {
       this.camera.position.copy(this.controls.target).addScaledVector(dir.normalize(), la + (lb - la) * e);
       if (k >= 1) this.tween = null; else more = true;
     }
+    // 循行：光珠往前走、镜头跟着
+    if (this.updateTour(now)) more = true;
     // 详情卡出进来、收回去，画面跟着横着挪
     if (this.lensTween) {
       const t = this.lensTween, k = Math.min(1, (performance.now() - t.t0) / t.dur);
@@ -748,6 +1277,9 @@ export class Viewer {
     const d = this.camera.position.distanceTo(this.controls.target);
     const lw = Math.round(THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(d, 700, 3600, 2.0, 1.2), 1.2, 2.0) * 20) / 20;
     if (lw !== this.lastLw) { this.lastLw = lw; this.lines.setWidth(lw); }
+    // 循行线比底下的那条暗线粗一些，才盖得住；内行支是虚线，细一些
+    for (const l of this.tourLines) l.setWidth(lw * 1.45);
+    for (const l of this.innerLines) l.setWidth(lw * 1.1);
     this.studio.setCamera(this.camera);
     const W = this.studio.w, H = this.studio.h;
     this.points.setView(this.camera, { w: W, h: H });
@@ -771,6 +1303,8 @@ export class Viewer {
     const hidden: [THREE.Object3D, boolean][] = [];
     const hide = (o: THREE.Object3D) => { hidden.push([o, o.visible]); o.visible = false; };
     hide(this.points.mesh); hide(this.lines.group); if (this.shadowPlane) hide(this.shadowPlane);
+    for (const l of this.tourLines) hide(l.line); if (this.orb) hide(this.orb);
+    for (const l of this.innerLines) hide(l.line);
     r.setRenderTarget(this.pickRT);
     r.setClearColor(0x000000, 0); r.clear();
     // 挡在穴位前面的东西只写深度
@@ -819,6 +1353,9 @@ export class Viewer {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    this.dropTour();
+    for (const l of this.innerLines) l.dispose();
     this.controls.dispose();
     this.body.dispose();
     this.studio.dispose();

@@ -452,6 +452,17 @@ export class Body {
     return new THREE.Vector3(N[bi], N[bi + 1], N[bi + 2]).normalize();
   }
 
+  /**
+   * 皮肤和遮挡件：长按找穴的时候，射线打在这两样表面上的地方就算“点在身上的这里”。
+   * 皮肤没画出来也照样拿它算：穴位本来就在皮肤上。
+   */
+  surface(): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    if (this.skinMesh) out.push(this.skinMesh);
+    if (this.garment) out.push(this.garment);
+    return out;
+  }
+
   /** 拾取穴位时，能挡住穴位的东西：皮肤显示时是皮肤和遮挡件，否则是看得见的内层 */
   occluders(): THREE.Object3D[] {
     if (this.skinShown) {

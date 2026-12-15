@@ -14,6 +14,7 @@ import { dropBoot } from './boot';
 export default function App() {
   const lab = useNeijing((s) => s.lab);
   const drawer = useNeijing((s) => s.drawer);
+  const touring = useNeijing((s) => s.tour !== null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export default function App() {
 
   if (lab) return <Lab />;
   return (
-    <div className={`studio${drawer ? ` drawer-${drawer}` : ''}`}>
+    <div className={`studio${drawer ? ` drawer-${drawer}` : ''}${touring ? ' touring' : ''}`}>
       <TopBar />
       <div className="workspace">
         <Explorer tick={tick} />

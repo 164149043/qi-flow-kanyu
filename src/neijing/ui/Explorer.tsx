@@ -7,6 +7,7 @@ import { actions, viewerRef } from '../bridge';
 import { describeStructure } from '../catalog';
 import { LAYERS, MERIDIAN, MERIDIANS, pointLabel } from '../core/tables';
 import { partLabel, shownZangfu } from '../core/solo';
+import { matchCure, searchRecipes } from '../core/find';
 import type { Structure } from '../viewer/Body';
 import { LAYER_META } from './layerMeta';
 import { Range, Switch } from './controls';
@@ -112,10 +113,15 @@ function Catalog({ tick }: { tick: number }) {
     const atlas = viewerRef.current?.atlas;
     const mer = MERIDIANS.filter((m) => m.zh.includes(s) || m.en.includes(s) || m.code.toLowerCase().startsWith(low)).slice(0, 5);
     // 穴位只列左侧和中线，右侧是对称的
+    // 按病名找穴：讲义处方，和按各穴的主治找到的（要点的、讲义上常用的排前面，见 core/find）
+    const recipes = searchRecipes(s);
+    const cure = matchCure(s);
     const pts = (atlas?.points ?? []).filter((p) => p.side !== 'R' && (p.name_zh.includes(s) || p.code.toLowerCase().startsWith(low) || p.name_pinyin.toLowerCase().startsWith(low))).slice(0, 6);
-    return { mer, pts };
+    // 单列出来的几个穴，和卡片上同一个顺序
+    const curePts = cure ? cure.codes.slice(0, 5).flatMap((c) => { const p = atlas?.byId.get(`${c}_L`) ?? atlas?.byId.get(`${c}_M`); return p && !pts.includes(p) ? [p] : []; }) : [];
+    return { mer, pts, recipes, cure, curePts };
   }, [s, low, tick]);
-  const extraN = extra ? extra.mer.length + extra.pts.length : 0;
+  const extraN = extra ? extra.mer.length + extra.pts.length + extra.recipes.length + extra.curePts.length + (extra.cure ? 1 : 0) : 0;
   const focus = solo?.kind === 'zangfu' ? shownZangfu(solo.id) : null;
   const isSel = (st: Structure) =>
     (sel?.kind === 'structure' && sel.layer === st.layer && sel.name === st.name)
@@ -125,15 +131,19 @@ function Catalog({ tick }: { tick: number }) {
       <div className="ex-sub"><span>结构目录</span><span className="mono">{s ? filtered.length + extraN : list.length}</span></div>
       <label className="ex-search">
         <Search size={15} />
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索肝、股骨、合谷…" aria-label="搜索结构、穴位、经" />
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索肝、股骨、合谷、失眠…" aria-label="搜索结构、穴位、经、症状" />
         {q && <button type="button" aria-label="清除搜索" onClick={() => setQ('')}><X size={13} /></button>}
       </label>
       <div className="ex-list">
-        {extra && (extra.mer.length > 0 || extra.pts.length > 0) && (
+        {extra && (extra.mer.length > 0 || extra.pts.length > 0 || extra.recipes.length > 0 || extra.cure) && (
           <div className="ex-group">
+            {/* 按病名找穴：先是讲义处方（有出处），再是按主治找到的那一组 */}
+            {extra.recipes.map((r) => <Row key={'r' + r.id} tint="var(--primary)" text={r.symptom} note={`处方 · ${r.points.length} 穴`} selected={sel?.kind === 'group' && sel.q === `r:${r.id}`} onClick={() => actions.selectGroup(`r:${r.id}`)} />)}
+            {extra.cure && <Row key="cure" tint="var(--primary)" text={`主治有「${extra.cure.term}」的穴`} note={`${extra.cure.codes.length} 个`} selected={sel?.kind === 'group' && sel.q === `m:${extra.cure.term}`} onClick={() => actions.selectGroup(`m:${extra.cure!.term}`)} />}
             {/* 点了之后搜索词留着：结果列表不散，选中的那一项还看得到 */}
             {extra.mer.map((m) => <Row key={'m' + m.code} tint={m.color} text={m.zh} note={m.code} selected={sel?.kind === 'meridian' && sel.id === m.code} onClick={() => actions.selectMeridian(m.code)} />)}
             {extra.pts.map((p) => <Row key={'p' + p.id} tint={MERIDIAN.get(p.meridian)?.color} text={p.name_zh} note={pointLabel(p.meridian, p.index)} selected={sel?.kind === 'point' && sel.id === p.id} onClick={() => actions.selectPoint(p.id, true)} />)}
+            {extra.curePts.map((p) => <Row key={'c' + p.id} tint={MERIDIAN.get(p.meridian)?.color} text={p.name_zh} note={`主治有${extra.cure!.term}`} selected={sel?.kind === 'point' && sel.id === p.id} onClick={() => actions.selectPoint(p.id, true)} />)}
           </div>
         )}
         {filtered.slice(0, LIST_MAX).map((st) => (

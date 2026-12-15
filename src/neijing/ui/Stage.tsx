@@ -2,14 +2,17 @@
 // 选中了东西，右边浮出详情。Viewer 在这里创建一次，之后页面状态每次变化都推给它；指针事件（点选、悬停）也在这里接。
 // 每帧都在变的悬停状态不进 React，直接改提示框。
 import { useEffect, useRef, useState } from 'react';
-import { Box, Compass, Expand, Layers3, Maximize2, Minus, Plus, Rotate3d, RotateCcw, X } from 'lucide-react';
+import { Box, Compass, Expand, Layers3, Maximize2, Minus, Pause, Play, Plus, Rotate3d, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react';
 import { loadAtlas } from '../assets';
 import { describeStructure, loadCatalog } from '../catalog';
-import { useNeijing } from '../store';
+import { loadPointInfo } from '../pointInfo';
+import { useNeijing, type TourState } from '../store';
 import { useLayers } from '../layersStore';
 import { actions, presetOf, sceneStateOf, viewerRef, PRESET_LIST } from '../bridge';
 import { LAYER_IDS, MERIDIAN, ZANGFU_BY_ID } from '../core/tables';
 import { partLabel, soloTargetOf, type SoloTarget } from '../core/solo';
+import { groupOf } from '../core/find';
+import type { Vec3 } from '../types';
 import { WX_COLOR } from '../palette';
 import { Viewer } from '../viewer/Viewer';
 import { LAYER_META } from './layerMeta';
@@ -58,11 +61,16 @@ export function Stage({ onReady, onError, bare = false }: Props) {
 
     (async () => {
       try {
-        const [atlas] = await Promise.all([loadAtlas(), loadCatalog()]);
+        const [atlas] = await Promise.all([loadAtlas(), loadCatalog(), loadPointInfo()]);
         if (dead || !canvasRef.current) return;
         v = new Viewer(canvasRef.current, atlas, sceneStateOf(useNeijing.getState()));
         viewerRef.current = v;
         v.onOcclude = () => setYielded((n) => n + 1);
+        // 循行：走到了哪一站、走完了、被用户的拖动打断，都回到页面状态里来。每一站停多久是 Viewer 里的定数
+        const syncTour = (patch: Partial<TourState>) => { const t = useNeijing.getState().tour; if (t) useNeijing.getState().setTour({ ...t, ...patch }); };
+        v.onTourArrive = (i) => { const t = useNeijing.getState().tour; if (t && t.i !== i) useNeijing.getState().setTour({ ...t, i }); };
+        v.onTourEnd = () => { if (useNeijing.getState().tour?.playing) syncTour({ playing: false }); };
+        v.onTourPause = () => { if (useNeijing.getState().tour?.playing) syncTour({ playing: false }); };
         v.onLayer = (id, f, state) => {
           useLayers.getState().setLoad(id, { state, f });
           if (state === 'loading') setStatus((s) => ({ ...s, phase: 'loading', progress: 0.05 + f * 0.9 }));
@@ -93,16 +101,35 @@ export function Stage({ onReady, onError, bare = false }: Props) {
 
     // ---- 指针
     const canvas = canvasRef.current!;
-    let down: { x: number; y: number; t: number } | null = null;
+    let down: { x: number; y: number; t: number; long: boolean } | null = null;
     let pending: { x: number; y: number } | null = null;
     let queued = 0;
     let lastStruct = 0;
-    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; hideTip(); v?.setHoverPoint(-1); v?.setHoverStructure(null); };
+    // 按住不放半秒钟：找这一点附近的穴。一动手（拖动旋转）就不算了
+    let press = 0;
+    const cancelPress = () => { if (press) { clearTimeout(press); press = 0; } };
+    const onDown = (e: PointerEvent) => {
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), long: false };
+      hideTip(); v?.setHoverPoint(-1); v?.setHoverStructure(null);
+      const at = down;
+      cancelPress();
+      press = window.setTimeout(() => {
+        press = 0;
+        if (down !== at || !v) return;
+        at.long = true;
+        const r = canvas.getBoundingClientRect();
+        const hit = v.surfacePoint(e.clientX - r.left, e.clientY - r.top);
+        if (hit) actions.lookAround(hit.toArray() as Vec3);
+      }, 450);
+    };
     const onUp = (e: PointerEvent) => {
+      cancelPress();
       if (!down || !v) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t;
+      const held = down.long;
       down = null;
-      if (e.target !== canvas || moved > 6 || dt > 600) return;
+      // 长按已经找过穴了，松手不再当点击
+      if (held || e.target !== canvas || moved > 6 || dt > 600) return;
       if (useNeijing.getState().autoRotate) useNeijing.getState().setAutoRotate(false);
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
@@ -117,7 +144,9 @@ export function Stage({ onReady, onError, bare = false }: Props) {
       if (st) actions.selectStructure(st); else actions.clear();
     };
     const onMove = (e: PointerEvent) => {
-      if (down || !v) return;
+      if (!v) return;
+      // 按着的时候动了手：是在拖动旋转，不算长按
+      if (down) { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) cancelPress(); return; }
       const r = canvas.getBoundingClientRect();
       pending = { x: e.clientX - r.left, y: e.clientY - r.top };
       if (queued) return;
@@ -143,7 +172,7 @@ export function Stage({ onReady, onError, bare = false }: Props) {
         else { hideTip(); canvas.style.cursor = ''; }
       });
     };
-    const onLeave = () => { pending = null; hideTip(); v?.setHoverPoint(-1); v?.setHoverStructure(null); canvas.style.cursor = ''; };
+    const onLeave = () => { pending = null; cancelPress(); hideTip(); v?.setHoverPoint(-1); v?.setHoverStructure(null); canvas.style.cursor = ''; };
     const onKey = (e: KeyboardEvent) => {
       // 焦点在文本框里时，按键是给文本框的。滑块、开关不挡：拖完滑块直接按 Esc 应该管用
       const t = e.target as HTMLElement;
@@ -155,6 +184,16 @@ export function Stage({ onReady, onError, bare = false }: Props) {
       if (s.about) { if (e.key === 'Escape') s.setAbout(false); return; }
       // 侧面的抽屉开着也一样
       if (s.drawer) { if (e.key === 'Escape') s.setDrawer(null); return; }
+      // 循行里：空格播放暂停，左右键上一站下一站，上下键调倍速，Esc 结束循行。别的键先不管：镜头正跟着光珠走，按视角键会把它拽走
+      if (s.tour) {
+        if (e.key === ' ') { actions.tourPlaying(!s.tour.playing); e.preventDefault(); }
+        else if (e.key === 'ArrowLeft') { actions.tourStep(-1); e.preventDefault(); }
+        else if (e.key === 'ArrowRight') { actions.tourStep(1); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { actions.tourSpeed(1); e.preventDefault(); }
+        else if (e.key === 'ArrowDown') { actions.tourSpeed(-1); e.preventDefault(); }
+        else if (e.key === 'Escape') actions.stopTour();
+        return;
+      }
       const map: Record<string, 'front' | 'back' | 'left' | 'right' | 'home'> = { f: 'front', b: 'back', l: 'left', r: 'right', h: 'home' };
       if (map[e.key]) { actions.view(map[e.key]); e.preventDefault(); }
       // 平时是取消选中；单独查看里退一层：选中的是部件就回到主体，选中的的就是主体就退出
@@ -168,7 +207,7 @@ export function Stage({ onReady, onError, bare = false }: Props) {
 
     return () => {
       dead = true; unsub(); ro?.disconnect(); narrow.removeEventListener('change', syncLayout);
-      cancelAnimationFrame(queued);
+      cancelAnimationFrame(queued); cancelPress();
       canvas.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointermove', onMove);
@@ -180,7 +219,7 @@ export function Stage({ onReady, onError, bare = false }: Props) {
 
   return (
     <div className="stage">
-      <canvas ref={canvasRef} className="stage-canvas" aria-label="三维人身。拖动旋转，滚轮缩放，点击穴位或结构查看详情。" />
+      <canvas ref={canvasRef} className="stage-canvas" aria-label="三维人身。拖动旋转，滚轮缩放，点击穴位或结构查看详情，按住不放找这一点附近的穴。" />
       {!bare && (
         <>
           <header className="stage-head">
@@ -320,7 +359,7 @@ function StageFoot({ up, tick }: { up: number; tick: number }) {
   const n = viewerRef.current?.body.visibleCount() ?? 0;
   return (
     <div className="stage-foot">
-      <div className="stage-meta"><strong>{String(n).padStart(3, '0')}</strong><span>可见结构<small>拖动旋转 · 滚轮缩放 · 点击结构</small></span></div>
+      <div className="stage-meta"><strong>{String(n).padStart(3, '0')}</strong><span>可见结构<small>拖动旋转 · 滚轮缩放 · 点击结构 · 按住找穴</small></span></div>
       <div className="stage-spec">HOMO SAPIENS<br /><span>成年男性 · 解剖模型</span></div>
     </div>
   );
@@ -344,6 +383,7 @@ function nameOf(t: SoloTarget): [string, string] {
 function Pill() {
   const solo = useNeijing((s) => s.solo);
   const sel = useNeijing((s) => s.sel);
+  const tour = useNeijing((s) => s.tour);
   if (solo) {
     const [root, color] = nameOf(solo);
     // 选中的是主体里的一个部件
@@ -357,6 +397,23 @@ function Pill() {
       </div>
     );
   }
+  // 循行：这条经、走到的那一站、播放暂停和步进。镜头正凑在光珠跟前，卡片又在右边，画面底下这一条是顺手够得着的
+  if (tour) {
+    const m = MERIDIAN.get(tour.meridian);
+    const p = viewerRef.current?.atlas.byId.get(`${tour.meridian}${tour.i}_${tour.side}`);
+    const prog = viewerRef.current?.tourProgress ?? 0;
+    return (
+      <div className="stage-pill tour" role="status">
+        <i style={{ background: m?.color }} /><strong>{m?.zh ?? tour.meridian}</strong><span className="sep">循行</span>
+        {p && <><strong className="part">{p.name_zh}</strong><small>{p.code}</small></>}
+        <button type="button" className="pill-btn" aria-label="上一站" title="上一站 (←)" disabled={prog <= 0} onClick={() => actions.tourStep(-1)}><SkipBack size={14} /></button>
+        <button type="button" className="pill-btn primary" aria-label={tour.playing ? '暂停' : '播放'} title={tour.playing ? '暂停 (空格)' : '播放 (空格)'} onClick={() => actions.tourPlaying(!tour.playing)}>{tour.playing ? <Pause size={14} /> : <Play size={14} />}</button>
+        <button type="button" className="pill-btn" aria-label="下一站" title="下一站 (→)" disabled={prog >= 1} onClick={() => actions.tourStep(1)}><SkipForward size={14} /></button>
+        <button type="button" className="pill-btn speed" aria-label={`倍速 ${tour.speed} 倍，点一下换一档`} title="倍速 (↑ ↓)" onClick={() => actions.tourSpeed(1, true)}>{tour.speed}×</button>
+        <button type="button" className="icon-button" aria-label="结束循行" title="结束循行 (Esc)" onClick={actions.stopTour}><X size={14} /></button>
+      </div>
+    );
+  }
   const target = soloTargetOf(sel);
   if (target) {
     const [name, color] = nameOf(target);
@@ -366,6 +423,15 @@ function Pill() {
         <button type="button" className="pill-btn primary" onClick={actions.enterSolo}>单独查看</button>
         <button type="button" className="icon-button" aria-label="取消选中" title="取消选中 (Esc)" onClick={actions.clear}><X size={14} /></button>
       </div>
+    );
+  }
+  if (sel?.kind === 'group') {
+    const g = groupOf(sel.q);
+    return (
+      <div className="stage-pill" role="status"><i style={{ background: 'var(--primary)' }} /><strong>{g?.title ?? '穴位'}</strong>
+        {g && !g.around && <small>{g.codes.length} 穴</small>}
+        <button type="button" className="pill-btn primary" title="把这组穴位全装进画面" onClick={actions.focusSelection}>拉近观察</button>
+        <button type="button" className="icon-button" aria-label="取消选中" title="取消选中 (Esc)" onClick={actions.clear}><X size={14} /></button></div>
     );
   }
   if (sel?.kind === 'meridian') {
@@ -389,19 +455,19 @@ function Pill() {
 function Dock() {
   const explode = useNeijing((s) => s.explode);
   const labels = useNeijing((s) => s.labels);
-  // 单独查看时结构都回到原位，拆解条先停用
-  const solo = useNeijing((s) => s.solo !== null);
+  // 单独查看时结构都回到原位，循行要结构都在原位，拆解条先停用
+  const off = useNeijing((s) => s.solo !== null || s.tour !== null);
   return (
-    <div className={`stage-dock${solo ? ' off' : ''}`}>
-      <button type="button" className={`dock-end${explode === 0 ? ' active' : ''}`} disabled={solo} onClick={() => { actions.setExplode(0); actions.view('home'); }}>
+    <div className={`stage-dock${off ? ' off' : ''}`}>
+      <button type="button" className={`dock-end${explode === 0 ? ' active' : ''}`} disabled={off} onClick={() => { actions.setExplode(0); actions.view('home'); }}>
         <Box size={19} /><span>完整人体</span>
       </button>
       <div className="dock-slider">
         <div className="dock-head"><span id="explode-label">结构拆解<span>EXPLODE</span></span><output>{explode}<small>%</small></output></div>
-        <Range value={explode} label="结构拆解" disabled={solo} onChange={actions.setExplode} onRelease={() => actions.fit()} />
+        <Range value={explode} label="结构拆解" disabled={off} onChange={actions.setExplode} onRelease={() => actions.fit()} />
         <div className="dock-ticks"><span>整体</span><span>分层</span><span>独立结构</span></div>
       </div>
-      <button type="button" className={`dock-end${explode === 100 ? ' active' : ''}`} disabled={solo} onClick={actions.explodeAll}>
+      <button type="button" className={`dock-end${explode === 100 ? ' active' : ''}`} disabled={off} onClick={actions.explodeAll}>
         <Expand size={18} /><span>全部展开</span>
       </button>
       <span className="dock-sep" />
