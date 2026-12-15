@@ -186,6 +186,8 @@ export const WX_POS: Record<Wx, [number, number]> = { 木: [12, 50], 火: [50, 1
 
 // ---------------------------------------------------------------- 五输穴
 const YIN_MERIDIANS = new Set(['LU', 'SP', 'HT', 'KI', 'PC', 'LR']);
+/** 任督两脉：不配五行，也没有五输穴 */
+const NO_SHU = new Set(MERIDIANS.filter((m) => !m.wx).map((m) => m.code));
 const SHU_YIN = ['', '井', '荥', '输', '经', '合'];
 const SHU_YANG = ['', '井', '荥', '输', '原', '经', '合'];
 const SHU_WX_YIN: Record<string, Wx> = { 井: '木', 荥: '火', 输: '土', 经: '金', 合: '水' };
@@ -197,6 +199,8 @@ export interface ShuXue { name: string; wx: Wx | null; yuan: boolean }
  * 阴经的输穴同时是原穴，阳经第 4 个穴是原穴；原穴不配五行。任督两脉没有五输穴。
  */
 export function shuXue(meridian: string, index: number): ShuXue | null {
+  // 不先挡掉的话，任督会被当成阳经，第 4 个穴成了“原穴”
+  if (NO_SHU.has(meridian)) return null;
   if (!YIN_MERIDIANS.has(meridian)) {
     const n = SHU_YANG[index];
     if (!n) return null;

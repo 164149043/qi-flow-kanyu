@@ -21,6 +21,7 @@ import liftUrl from './body/lift.json?url';
 import pointsUrl from './data/points.json?url';
 import meridiansUrl from './data/meridians.json?url';
 import catalogUrl from './data/catalog.json?url';
+import pointsInfoUrl from './data/points-info.json?url';
 import matcapUrl from './matcap/basic_bright.png?url';
 import type { Atlas, BodyIndex, CodeInfo, Lift, Meridians, Point } from '../types';
 
@@ -39,6 +40,7 @@ const files: Record<string, string> = {
   'data/points.json': pointsUrl,
   'data/meridians.json': meridiansUrl,
   'data/catalog.json': catalogUrl,
+  'data/points-info.json': pointsInfoUrl,
   'matcap/basic_bright.png': matcapUrl,
 };
 
