@@ -2,7 +2,7 @@
 // 左键=放置/选中源/旋转(默认，视图组「拖拽」可切平移)，右键=旋转，滚轮=缩放；触屏：单指=旋转，双指=缩放/平移
 
 import { inject } from '@vercel/analytics';
-import * as THREE from 'three';
+import * as THREE from 'three-next';
 import { HeatmapRenderer } from './core/HeatmapRenderer.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { buildWalls, buildGlassPanels } from './scene/WallBuilder.js';
@@ -347,9 +347,10 @@ function addStruct(i, j, element) {
   const s = { i, j, element, r: 4, strength: 1 };
   const prop = ELEMENT_PROPS[element];
   const g = new THREE.Group();
+  // 自发光强度是按 three 0.179 换算的：新版自发光和受光先在线性空间相加，沿用旧数值会显得又暗又浊
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(s.r * CELL * 0.55, 18, 14),
-    new THREE.MeshStandardMaterial({ color: prop.color, emissive: prop.color, emissiveIntensity: 0.5, transparent: true, opacity: 0.85 })
+    new THREE.MeshStandardMaterial({ color: prop.color, emissive: prop.color, emissiveIntensity: 1.4, transparent: true, opacity: 0.85 })
   );
   mesh.position.y = s.r * CELL * 0.5;
   g.add(mesh);
@@ -399,7 +400,7 @@ function makeSourceVisual(color, hasDir, rangeR = 0) {
   // 球体
   const sphere = new THREE.Mesh(
     new THREE.SphereGeometry(0.32, 16, 12),
-    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7 })
+    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.4 })
   );
   sphere.position.y = 0.32;
   sphere.userData.isSourceBody = true;
@@ -1808,6 +1809,7 @@ let placingQi = false, placingWind = false, placingLight = false;
 const bazhaiCanvas = document.createElement('canvas');
 bazhaiCanvas.width = W * HSCALE; bazhaiCanvas.height = H * HSCALE;
 const bazhaiTex = new THREE.CanvasTexture(bazhaiCanvas);
+bazhaiTex.colorSpace = THREE.SRGBColorSpace;   // 画布贴图要标成 sRGB，否则新版把它当线性数据，颜色发白（下面几处同理）
 const bazhaiPlane = new THREE.Mesh(
   new THREE.PlaneGeometry(scene3d.FW, scene3d.FD),
   new THREE.MeshBasicMaterial({ map: bazhaiTex, transparent: true, opacity: BAZHAI_PLANE_OPACITY, depthWrite: false })
@@ -1891,6 +1893,7 @@ try {
 const jiuxingCanvas = document.createElement('canvas');
 jiuxingCanvas.width = W * HSCALE; jiuxingCanvas.height = H * HSCALE;
 const jiuxingTex = new THREE.CanvasTexture(jiuxingCanvas);
+jiuxingTex.colorSpace = THREE.SRGBColorSpace;
 const jiuxingPlane = new THREE.Mesh(
   new THREE.PlaneGeometry(scene3d.FW, scene3d.FD),
   new THREE.MeshBasicMaterial({ map: jiuxingTex, transparent: true, opacity: 1.0, depthWrite: false })
@@ -1930,6 +1933,7 @@ function makeLabelSprite(line1, line1Color, line2, line2Color) {
   x2.font = `bold ${22 * LABEL_RES}px "Microsoft YaHei"`; x2.lineWidth = 5 * LABEL_RES;
   x2.strokeText(line2, cx, 70 * LABEL_RES); x2.fillStyle = line2Color; x2.fillText(line2, cx, 70 * LABEL_RES);
   const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   spr.scale.set(LABEL_SCALE.w, LABEL_SCALE.h, 1);
@@ -1957,6 +1961,7 @@ function makePalaceDiscTexture(star, isCenter) {
   const sub = `${star.wuxing}·${star.ji >= 0 ? '吉' : '凶'}`;
   x2.strokeText(sub, 0, 34); x2.fillStyle = '#eef3fb'; x2.fillText(sub, 0, 34);
   const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   return tex;
 }

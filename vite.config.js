@@ -24,7 +24,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 //
 // 内景（neijing，人身五行 3D 图谱，2026-11 新建）：
 //   - React 19 + TypeScript，整树锁在 src/neijing 子树；tsconfig 只检查这个目录
-//   - three 走别名包 three-next（0.179）；炁流页的 three 0.144 不动，两份各自打包互不相干
+//   - three 0.179.1 以别名包 three-next 引入（炁流页 2026-12-21 也从 0.144 对齐到这一份）；各入口各自打包互不相干
 //   - 豁免 singlefile：七层人体模型 12MB，多文件产物；模型随入口打包（src/neijing/assets，不进 public，
 //     别的入口的构建不会带上它）
 //   - 类型检查不在构建里（Vite 只转译不查类型），想查跑 npm run typecheck

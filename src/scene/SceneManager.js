@@ -1,7 +1,7 @@
 // SceneManager.js —— 老子的 Three.js 3D 场景总管
 // 对照原站 3162-3210: WebGLRenderer + PerspectiveCamera(50) + 地板 + 热力图CanvasTexture贴Plane
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import * as THREE from 'three-next';
+import { OrbitControls } from 'three-next/examples/jsm/controls/OrbitControls.js';
 
 export class SceneManager {
   // container: DOM 容器；heatCanvas: HeatmapRenderer 的 canvas（作地板热力图纹理）
@@ -35,8 +35,9 @@ export class SceneManager {
     this.controls.maxDistance = this.FW * 8;
 
     // 灯光
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.65));
-    const dir = new THREE.DirectionalLight(0xffffff, 0.75);
+    // 强度是按旧版（three 0.144）的观感换算的：新版光照用物理单位、不再默认乘 π，两盏灯各自提亮后受光面和背光面才都对得上
+    this.scene.add(new THREE.AmbientLight(0xffffff, 1.22));
+    const dir = new THREE.DirectionalLight(0xffffff, 4.82);
     dir.position.set(this.FW * 0.6, this.FW * 1.2, this.FD * 0.8);
     this.scene.add(dir);
 
@@ -51,6 +52,7 @@ export class SceneManager {
 
     // 热力图 plane：把 HeatmapRenderer 的 canvas 当纹理贴地板（原站 heatPlane @3193）
     this.heatTex = new THREE.CanvasTexture(heatCanvas);
+    this.heatTex.colorSpace = THREE.SRGBColorSpace;   // 画布上是 sRGB 颜色；新版不标会当成线性数据显示，整片地面发白
     this.heatTex.magFilter = THREE.LinearFilter;
     this.heatPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(this.FW, this.FD),

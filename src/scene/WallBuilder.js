@@ -2,7 +2,7 @@
 // 升级自「体素方块墙」(每格 BoxGeometry)：从 solid 网格提取边界轮廓多边形环，
 // 用 THREE.Shape(含 holes) + ExtrudeGeometry 挤出连续实心带状墙。告别格子拼接缝。
 // solid: Uint8Array(SW*SH)，网格 i(1..W) j(1..H)，IX(i,j)=i+SW*j
-import * as THREE from 'three';
+import * as THREE from 'three-next';
 
 // ===== 正交网格 solid → 边界轮廓多边形环组 =====
 // 返回 [{ outer:[{x,y}...], holes:[[{x,y}...],...] }, ...]，坐标为网格角点(0..W, 0..H)

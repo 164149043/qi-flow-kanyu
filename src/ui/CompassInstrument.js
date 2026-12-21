@@ -6,7 +6,7 @@
 // 方位对齐：环 = CircleGeometry(rotation.x=-PI/2) + CanvasTexture(flipY 默认 true)。
 // canvas 顶部画「北」→ 几何 +Y 顶点 → 旋转后世界 -Z(北)。bearing→canvas (cx+r·sinb, cy-r·cosb)。
 
-import * as THREE from 'three';
+import * as THREE from 'three-next';
 import { bazhaiCompute } from '../fengshui/Bazhai.js';
 import { yearCenterStar, flyStars, JIUXING_STARS } from '../fengshui/Jiuxing.js';
 
@@ -75,7 +75,7 @@ export class CompassInstrument {
     // 中心模式徽标
     this.hub = new THREE.Mesh(
       new THREE.CircleGeometry(R * 0.16, 32),
-      new THREE.MeshStandardMaterial({ color: MODE_HUB[this.mode], emissive: MODE_HUB[this.mode], emissiveIntensity: 0.5, transparent: true, depthWrite: false })
+      new THREE.MeshStandardMaterial({ color: MODE_HUB[this.mode], emissive: MODE_HUB[this.mode], emissiveIntensity: 1.4, transparent: true, depthWrite: false })
     );
     this.hub.rotation.x = -Math.PI / 2; this.hub.position.y = 0.0025;
     this.group.add(this.hub);
@@ -98,6 +98,7 @@ export class CompassInstrument {
   _ringMesh(y) {
     const cvs = document.createElement('canvas'); cvs.width = TEX; cvs.height = TEX;
     const tex = new THREE.CanvasTexture(cvs);
+    tex.colorSpace = THREE.SRGBColorSpace;   // 画布贴图要标成 sRGB，否则新版把它当线性数据，颜色发白
     const m = new THREE.Mesh(
       new THREE.CircleGeometry(this.R, 72),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
@@ -109,7 +110,8 @@ export class CompassInstrument {
 
   _makeNeedle(color) {
     const g = new THREE.Group();
-    const mat = () => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, transparent: true });
+    // 自发光强度是按 three 0.179 换算的：新版自发光和受光先在线性空间相加，沿用旧数值针会显得又暗又浊
+    const mat = () => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.4, transparent: true });
     const len = this.R * 0.78;
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(this.R * 0.022, this.R * 0.022, len, 12), mat());
     shaft.position.y = len / 2;
@@ -119,6 +121,7 @@ export class CompassInstrument {
     // 文字牌（sprite 挂针尖上方，恒面向相机；内容 _setNeedleLabel 动态更新）——指针含义自解释
     const lcvs = document.createElement('canvas'); lcvs.width = 256; lcvs.height = 104;
     const ltex = new THREE.CanvasTexture(lcvs);
+    ltex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: ltex, transparent: true, depthWrite: false }));
     sprite.position.y = len + this.R * 0.38;
     sprite.scale.set(this.R * 0.62, this.R * 0.25, 1);
@@ -270,7 +273,7 @@ export class CompassInstrument {
     const now = performance.now();
     // 中心徽标自转 + emissive 脉动（hero 明显，anchor 几乎停）
     this.hub.rotation.z += dt * 0.6 * this.cur.spin;
-    this.hub.material.emissiveIntensity = 0.4 + Math.sin(now * 0.004) * 0.25 * this.cur.spin;
+    this.hub.material.emissiveIntensity = 1.4 + Math.sin(now * 0.004) * this.cur.spin;
     // 整体悬浮呼吸（hero 期撑场感）
     this.group.position.y = this.Y + Math.sin(now * 0.0015) * 0.05 * this.cur.breathe;
   }

@@ -3,7 +3,7 @@
 // 高度=能量强度，颜色=能量类型，大小=能量浓度，粒子随场呼吸脉动
 // 炁流：靛紫→翡翠→金 的能量山峦 | 风场：风口定向发射的流动粒子 | 采光：暗琥珀→暖金的光毯
 
-import * as THREE from 'three';
+import * as THREE from 'three-next';
 
 const PARTICLE_COUNT = matchMedia('(pointer: coarse)').matches ? 2000 : 4000;  // 触屏减半：手机 GPU 填充率有限（2026-08-19 移动适配）
 const BREATH_SPEED = 1.8;      // 呼吸频率

@@ -1,7 +1,7 @@
 /**
  * main.js —— 星空门户入口（星流 Starflow 引擎版）
  * 引擎：vendor/starflow.js（MIT，https://github.com/Win-Hao/starflow），
- * 自带 three 0.180 + postprocessing 的独立打包产物，与本项目 three 0.144（炁流页）完全隔离。
+ * 自带 three 0.180 + postprocessing 的独立打包产物，与本项目用的 three 0.179.1（别名包 three-next）完全隔离。
  * 门户无滚动编排：星系自转（autoRotate）+ 拖拽旋转 + 指针推斥，内容层不挡画布交互。
  * 降级链：WebGL 不可用 → 引擎 renderStaticFallback 静态星图；reduced-motion → 引擎自带停帧保构图。
  */
