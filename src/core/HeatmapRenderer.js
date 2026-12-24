@@ -1,9 +1,7 @@
 // HeatmapRenderer.js —— 三模式热力图渲染
 // 浅色地板 + 热成像浓度：炁流/采光=绿黄红，风场=深蓝青白黄红气动色
 // 双线性亚像素采样（平滑无锯齿）+ gamma 提升低值可见度 + 地板 alpha 混合
-// 风场=速度40%+涡量60%（涡旋清晰）+ 伪3D气动（迎风压缩/背风暗影/屋面加速）+ 边界裁剪
-import { bearingToDir } from '../fengshui/Bazhai.js';
-
+// 风场颜色只由速度和涡量决定。
 // 热力色图（绿→黄→红）：energy/light 用
 const STOPS = [
   [0.00, 10, 90, 36], [0.18, 63, 174, 42], [0.38, 165, 212, 0],
@@ -17,7 +15,7 @@ const STOPS_AERO = [
 const FLOOR_RGB = [225, 229, 235];   // 地板浅灰
 const WALL_RGB = [248, 249, 251];    // 墙体近白
 const GLASS_RGB = [186, 216, 238];   // 玻璃浅蓝
-const SPEED_MAX = 22;                // 风场速度归一化上限（提高：风口speed提升后避免全场饱和满屏）
+const SPEED_MAX = 6;
 
 function stopLerp(stops, t) {
   for (let s = 0; s < stops.length - 1; s++) {
@@ -68,15 +66,15 @@ export class HeatmapRenderer {
    * @param u,v  速度场（speed 模式用）
    * @param solid,glass 掩码
    */
-  render(mode, dye, u, v, curl, solid, glass, SW, windDir = 180) {
+  render(mode, dye, u, v, curl, solid, glass, SW) {
     const { W, H, scale, img, ctx } = this;
     const W2 = W * scale, H2 = H * scale;
     const isSpeed = mode === 'speed';
     const isLight = mode === 'light';
 
-    // EMA 自适应归一化（防爆红）—— 风场也用（风迹 dye 需归一化）
+    // 能量与采光的颜色范围分别平滑。
     let curMax = 0.0001;
-    for (let j = 1; j <= H; j++) {
+    if(!isSpeed)for (let j = 1; j <= H; j++) {
       const jSW = j * SW;
       for (let i = 1; i <= W; i++) {
         const c = i + jSW;
@@ -86,16 +84,11 @@ export class HeatmapRenderer {
     if (isLight) {
       this.lightMaxEMA = Math.max(Math.min(curMax, this.lightMaxEMA * 1.3), this.lightMaxEMA * 0.92);
       if (!isFinite(this.lightMaxEMA) || this.lightMaxEMA <= 0) this.lightMaxEMA = 0.001;
-    } else {
+    } else if(!isSpeed) {
       this.dyeMaxEMA = Math.max(Math.min(curMax, this.dyeMaxEMA * 1.3), this.dyeMaxEMA * 0.92);
       if (!isFinite(this.dyeMaxEMA) || this.dyeMaxEMA <= 0) this.dyeMaxEMA = 0.001;
     }
     const norm = (isLight ? this.lightMaxEMA : this.dyeMaxEMA) * 0.9;
-
-    // 风场伪3D气动方向向量（迎风/背风/屋面判断用）
-    const wd = ((Math.round(windDir) % 360) + 360) % 360;
-    const wdir = bearingToDir(wd);
-    const wnx = wdir.x, wnz = wdir.z;
 
     const px = img.data;
     for (let py = 0; py < H2; py++) {
@@ -123,31 +116,15 @@ export class HeatmapRenderer {
         // 归一化场值 t（双线性亚像素采样）
         let t;
         if (isSpeed) {
-          // 风场=速度40% + 涡量60%（涡旋清晰，对齐原站 renderHeat）
-          const su = this._sample(u, gx + 1, gy + 1, SW);
-          const sv = this._sample(v, gx + 1, gy + 1, SW);
-          const sc = this._sample(curl, gx + 1, gy + 1, SW);
+          // 格心在整数坐标，墙边没有额外提亮。静止的格子不应出现风迹。
+          const su = this._sample(u, gx + .5, gy + .5, SW);
+          const sv = this._sample(v, gx + .5, gy + .5, SW);
+          const sc = this._sample(curl, gx + .5, gy + .5, SW);
           const speedT = Math.min(1, Math.hypot(su, sv) / SPEED_MAX);
-          const curlT = Math.min(1, Math.abs(sc) * 3.0);
-          const dyeT = Math.min(1, Math.abs(this._sample(dye, gx + 1, gy + 1, SW)) / norm);   // 风迹 dye 流动痕迹
-          t = Math.max(speedT * 0.4 + curlT * 0.6, dyeT);   // 速度涡量结构 + dye 流动痕迹
-          // 伪3D气动（solid 当建筑：迎风压缩/背风空腔/屋面加速）
-          const gi3 = Math.round(gx), gj3 = Math.round(gy);
-          if (gi3 >= 1 && gi3 <= W && gj3 >= 1 && gj3 <= H) {
-            const fi = Math.round(gi3 + wnx), fj = Math.round(gj3 + wnz);   // 迎风方向邻格
-            const bi = Math.round(gi3 - wnx), bj = Math.round(gj3 - wnz);    // 背风方向邻格
-            if (fi >= 1 && fi <= W && fj >= 1 && fj <= H && solid[fi + SW * fj]) t = Math.min(1, t + 0.25);  // 迎风压缩高亮
-            if (bi >= 1 && bi <= W && bj >= 1 && bj <= H && solid[bi + SW * bj]) t *= 0.55;                  // 背风空腔暗影
-            let nearB = false;                                                                                // 屋面加速
-            for (let nb = -1; nb <= 1 && !nearB; nb++)
-              for (let mb = -1; mb <= 1 && !nearB; mb++) {
-                const ni = gi3 + mb, nj = gj3 + nb;
-                if (ni >= 1 && ni <= W && nj >= 1 && nj <= H && solid[ni + SW * nj]) nearB = true;
-              }
-            if (nearB) t = Math.min(1, t * 1.15);
-          }
+          const curlT = Math.min(1, Math.abs(sc));
+          t = speedT * .75 + curlT * .25;
         } else {
-          t = this._sample(dye, gx + 1, gy + 1, SW) / norm;
+          t = this._sample(dye, gx + .5, gy + .5, SW) / norm;
         }
         if (!isFinite(t) || t < 0) t = 0; else if (t > 1) t = 1;
         t = Math.pow(t, isSpeed ? 0.5 : 0.75);   // gamma：提升中低浓度可见度

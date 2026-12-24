@@ -1,0 +1,145 @@
+.shared-plan > button {
+  width: 100%;
+  margin-bottom: 5px;
+}
+.shared-plan #chooseKanyu,
+#sharedPicker footer button {
+  background: #105966;
+  color: white;
+  border-color: #105966;
+  font-weight: 600;
+}
+.shared-plan #chooseKanyu:hover,
+#sharedPicker footer button:hover {
+  background: #174953;
+}
+.shared-plan section {
+  padding: 10px 12px;
+  background: #edf4f5;
+  border-radius: 8px;
+  margin: 4px 0 10px;
+  line-height: 1.7;
+}
+.shared-plan strong {
+  display: block;
+  color: var(--teal);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.shared-plan p,
+.shared-plan small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ref-layers {
+  display: flex;
+  gap: 18px;
+  margin-top: 6px;
+}
+.ref-layers input {
+  accent-color: var(--teal);
+}
+#refreshKanyu {
+  margin-top: 8px;
+  color: var(--teal);
+  width: 100%;
+}
+#returnScene {
+  color: var(--teal);
+  font-size: 12px;
+  min-height: 30px;
+  padding: 4px;
+}
+#sharedPicker {
+  width: min(560px, 94vw);
+  max-height: 92dvh;
+  margin: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  padding: 20px 24px;
+  overscroll-behavior: contain;
+}
+#sharedPicker::backdrop {
+  background: #112a3870;
+  backdrop-filter: blur(4px);
+}
+#sharedPicker header,
+#sharedPicker footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#sharedPicker header {
+  margin-bottom: 16px;
+}
+#sharedPicker h2 {
+  font-size: 20px;
+}
+#sharedPicker header button {
+  background: none;
+  border: none;
+  font-size: 24px;
+  line-height: 1;
+}
+#sharedPicker select {
+  margin: 6px 0 12px;
+  width: 100%;
+  font-size: 14px;
+}
+#sharedPicker canvas {
+  display: block;
+  width: 100%;
+  background: #eff4f5;
+  border-radius: 8px;
+}
+#sharedPicker footer {
+  margin-top: 18px;
+}
+#sharedPicker footer button {
+  padding: 10px 24px;
+}
+#sharedPicker footer button:disabled {
+  cursor: not-allowed;
+}
+#sharedPicker a {
+  color: var(--teal);
+  text-decoration: none;
+}
+#sharedPicker p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin-top: 8px;
+}
+#sharedPicker .shared-note {
+  color: #975512;
+}
+.shared-stats {
+  margin: 14px 0 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  #sharedPicker {
+    padding: 14px 16px;
+  }
+  #sharedPicker footer button {
+    padding: 10px 14px;
+  }
+}
+
+.drag-option {
+  border-top: 1px solid #ccdfe1;
+  padding-top: 6px;
+  margin-top: 5px;
+}
+.drag-option small {
+  display: block;
+  line-height: 1.55;
+}
+.drag-option input {
+  accent-color: var(--teal);
+}

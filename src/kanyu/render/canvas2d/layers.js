@@ -321,7 +321,7 @@ export function drawBazhaiRoundLayer(ctx, bazhai, doorGua, doorDeg, radius = 180
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = DISK.gold;
   ctx.font = `bold ${radius * 0.1}px "LXGW WenKai Lite", "KaiTi", serif`;
-  outlineText(ctx, `${doorGua}宅`, 0, -radius * 0.045);
+  outlineText(ctx, `${bazhai.zuoGua}宅`, 0, -radius * 0.045);
   ctx.fillStyle = DISK.goldDim;
   ctx.font = `${radius * 0.058}px "LXGW WenKai Lite", "KaiTi", serif`;
   outlineText(ctx, `坐${zuoDir}朝${chaoDir}`, 0, radius * 0.06);

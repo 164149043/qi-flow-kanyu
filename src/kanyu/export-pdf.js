@@ -1,3 +1,4 @@
+import { method } from './editor/layout.js';
 /**
  * export-pdf.js —— 堪舆页「导出 PDF」（v4 · 截图式深度优化 + 三层解读）
  * ============================================================
@@ -37,13 +38,14 @@ function summaryHTML(x, score, bazhai, yearFx) {
   if (x.pattern.level === '大吉') p.push(`玄空得<b style="color:${C.ji};">${x.pattern.name}</b>，丁财两旺之上吉之局；`);
   else if (x.pattern.level === '凶') p.push(`玄空犯<b style="color:${C.xiong};">${x.pattern.name}</b>，丁财俱退，须赖实地峦头（后山前水）补救；`);
   else p.push(`玄空为${x.pattern.name}，气运平和，吉凶随流年与布置而定；`);
-  const dp = yearFx.palaces.find((q) => q.gong === bazhai.xiangGua);
+  const dp = yearFx.palaces.find((q) => q.gong === bazhai.doorGua);
   if (dp) {
     const s = dp.info;
     if (s.ji === '大凶' || s.ji === '凶') p.push(`然门方流年临<b style="color:${C.xiong};">${s.star}</b>（${s.meaning}），本年内宜按下方调理建议化解；`);
     else p.push(`门方流年临<b style="color:${C.ji};">${s.star}</b>，主${s.meaning}；`);
   }
-  p.push(`综合参考指数 <b style="color:${C.gold};">${score.score}</b>（${score.level}），仅供参考，须结合宅主命局与流年细断。`);
+  if (score.missing.length===3) p.push('尚未评估空间布局，请补充入户门、主卧和厨房。');
+  else p.push(`${score.missing.length?"基础参考（待补充"+score.missing.join("、")+"）":"宅局参考指数"} <b style="color:${C.gold};">${score.score}</b>（${score.level}），仅供参考，须结合宅主命局与流年细断。`);
   return `<section class="sec"><h2>★ 宅局总评</h2><div class="summary">${p.join('')}</div></section>`;
 }
 
@@ -73,9 +75,9 @@ function bazhaiGridHTML(bazhai) {
     const col = luckColor(p.info.ji);
     return `<div class="cell" style="border-color:${col};"><div class="sm">${gong}·${dir(gong)}</div><div class="big" style="color:${col};">${p.info.name}</div></div>`;
   };
-  const xiang = bazhai.palaces.find((x) => x.gong === bazhai.xiangGua);
-  const xd = getBazhaiDetail(xiang.info.name);
-  const interp = `<div class="interp">门开<b style="color:${luckColor(xiang.info.ji)};">${xiang.info.name}</b>方（${xiang.info.ji}位）——${xd.nature}，主${xd.desc.slice(0, 30)}…。宅以门为冠，门临吉方则纳吉、临凶方则受煞。</div>`;
+  const xiang = bazhai.palaces.find((x) => x.gong === bazhai.doorGua);
+  const xd = xiang && getBazhaiDetail(xiang.info.name);
+  const interp = !xiang ? "入户门位待标注" : `<div class="interp">门开<b style="color:${luckColor(xiang.info.ji)};">${xiang.info.name}</b>方（${xiang.info.ji}位）——${xd.nature}，主${xd.desc.slice(0, 30)}…。宅以门为冠，门临吉方则纳吉、临凶方则受煞。</div>`;
   return `<section class="sec"><h2>四、八宅吉凶（大游年）</h2>
     <div class="cap">${bazhai.zuoGua}宅 · 坐${dir(bazhai.zuoGua)}朝${dir(bazhai.xiangGua)} · 四吉方宜居·四凶方宜厨卫储</div>
     <div class="grid9">${GRID9.map(cell).join('')}</div>${interp}</section>`;
@@ -113,8 +115,8 @@ function jiuxingGridHTML(yearFx) {
     <div class="grid9">${GRID9.map(cell).join('')}</div></section>`;
 }
 function jiuxingDetailSection(yearFx, bazhai) {
-  const head = `<section class="sec"><h2>九星九宫详解</h2><div class="cap">门方所临流年星已影响当年宅运，重点参看</div></section>`;
-  const xiangGua = bazhai.xiangGua;
+  const head = `<section class="sec"><h2>九星九宫详解</h2><div class="cap">流年提示独立展示，不计入宅局参考指数</div></section>`;
+  const xiangGua = bazhai.doorGua;
   const all = [{ gong: '中', info: yearFx.centerInfo }].concat(yearFx.palaces.map((p) => ({ gong: p.gong, info: p.info })));
   const blocks = all.map(({ gong, info }) => {
     const dd = getJiuxingDetail(info.star);
@@ -152,12 +154,12 @@ function xuankongHTML(x) {
 
 function scoreHTML(score) {
   const lvCol = ['大吉', '吉'].includes(score.level) ? C.ji : ['凶', '大凶'].includes(score.level) ? C.xiong : C.ping;
-  const row = (l) => `<div class="scrow"><span class="scn">${l.name} <em>${l.note}</em></span><b>${l.score}</b></div>`;
+  const row = (l) => `<div class="scrow"><span class="scn">${l.name} <em>${l.note}</em></span><b>${l.score??"—"}</b></div>`;
   return `<section class="sec"><h2>七、宅局参考指数</h2>
-    <div class="sctop"><span>综合参考</span><b style="color:${lvCol};">${score.score}</b><b style="color:${lvCol};font-weight:normal;">${score.level}</b></div>
+    <div class="sctop"><span>综合参考</span><b style="color:${lvCol};">${score.missing.length===3?'—':score.score}</b><b style="color:${lvCol};font-weight:normal;">${score.missing.length===3?'尚未评估':score.level}</b></div>
     <div class="cap" style="margin:2px 0 8px;">综合参考，须结合宅主命局与流年细断，非绝对定论</div>
-    <div class="grp">▎宅本盘（固有·随建造定死）</div>${score.groups.basePans.map(row).join('')}
-    <div class="grp">▎流年提示（随流年变）</div>${score.groups.flowYear.map(row).join('')}
+    <div class="grp">▎宅局与空间布局</div>${score.groups.basePans.map(row).join('')}
+    <div class="grp">▎流年提示（不计分）</div>${score.groups.flowYear.map(row).join('')}
     <div class="ref">立向参考（不计分）：${score.reference.text}</div>
   </section>`;
 }
@@ -167,19 +169,32 @@ function roomsHTML(rooms, bazhai, yearFx, innerR) {
   const blocks = rooms.map((r) => {
     const rt = ROOM_TYPES[r.type];
     const j = judgeRoom(r, bazhai, yearFx, innerR);
-    const col = j.pts >= 0 ? C.ji : C.xiong;
+    const col = j.basePts >= 0 ? C.ji : C.xiong;
     return `<div class="detail-db" style="border-left-color:${rt.col};">
-      <div class="db-h"><b style="color:${rt.col};">${rt.name}</b><span class="db-m">五行${rt.elem} · ${j.gong}宫·${dir(j.gong)}</span><b style="float:right;color:${col};">${j.pts > 0 ? '+' : ''}${j.pts}</b></div>
-      <div class="db-m">${j.reasons.map((s) => `· ${s}`).join('；')}</div>
+      <div class="db-h"><b style="color:${rt.col};">${rt.name}</b><span class="db-m">五行${rt.elem} · ${j.gong}宫·${dir(j.gong)}</span><b style="float:right;color:${col};">${j.basePts > 0 ? '+' : ''}${j.basePts.toFixed(1)}</b></div>
+      <div class="db-m">${j.baseReasons.map((s) => `· ${s}`).join('；')}<br>流年提示 · ${j.annualReasons.join('；') || '无额外提示'}</div>
     </div>`;
   }).join('');
-  return `<section class="sec"><h2>八、格局标注评判</h2><div class="cap">五行生克 + 八宅星 + 流年星 三层评判</div></section>${blocks}`;
+  return `<section class="sec"><h2>八、格局标注评判</h2><div class="cap">区域按各宫面积加权，列出占比及原始分。点位按单点判宫，流年另列。</div></section>${blocks}`;
 }
 
 // ── ③ 调理建议汇总（凶位/凶星 resolve 清单）──
+function layoutHTML(groups){
+  if(!groups)return '';
+  return '<section class="sec"><h2>形势检查</h2><div class="cap">'+method+'仅检查已绘制的墙体和门窗，不考虑家具遮挡。</div></section>'+
+  groups.map(g=>`<div class="detail-db"><div class="db-h">${g.name} · ${g.status}</div>
+  <div class="db-m">${g.missing}${g.rows.map(r=>r.label+'　'+r.detail).join('<br>')}</div></div>`).join('');
+}
+function furnitureHTML(items,year){
+  if(!items?.length)return '';
+  return '<section class="sec"><h2>家具与朝向</h2><div class="cap">中心点判定落位，正北为 0°。朝向与流年仅作对照，不计入总分。</div></section>'+
+  items.map(r=>`<div class="detail-db"><div class="db-h">${r.room} · ${r.name}</div>
+  <div class="db-m">中心落位　${r.position}　｜　${r.axis}　${r.direction}<br>${year} 年 · 所在宫临${r.annual}
+  ${r.warnings.length?'<br>需核对　'+r.warnings.join('；'):''}</div></div>`).join('');
+}
 function adviceHTML(bazhai, yearFx, x) {
   const items = [];
-  const dp = yearFx.palaces.find((q) => q.gong === bazhai.xiangGua);
+  const dp = yearFx.palaces.find((q) => q.gong === bazhai.doorGua);
   if (dp && (dp.info.ji === '大凶' || dp.info.ji === '凶')) {
     const dd = getJiuxingDetail(dp.info.star);
     items.push({ k: `门方流年临${dp.info.star}（${dp.info.ji}）`, v: dd ? dd.resolve : '宜静不宜动，镇压制化' });
@@ -322,6 +337,8 @@ export async function exportKanyuPDF({ data, rooms, stage, floorplanImg, innerR 
     xuankongHTML(x) +
     scoreHTML(score) +
     roomsHTML(rooms, bazhai, yearFx, innerR) +
+    furnitureHTML(data.items,yearFx.year) +
+    layoutHTML(data.layout) +
     adviceHTML(bazhai, yearFx, x) +
     m24HTML(x);
   document.body.appendChild(report);

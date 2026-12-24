@@ -49,7 +49,7 @@ function castRay(field, x, y, dx, dz, e) {
 
 // 太阳光线：从落地窗(glass)射入，方向=太阳方位反方向，能量=高度×强度
 // offsetDeg=户型朝向偏移（图上↑对应实际方位）：地理方位角→网格方位角换算，保证窗朝南=真朝南晒
-function castSunRays(field, glassList, hour, inten, count, offsetDeg = 0) {
+function castSunRays(field, glassList, hour, inten, count, offsetDeg = 0, random = Math.random) {
   if (!glassList.length) return;
   const power = sunAltitude(hour) * inten;
   if (power < 0.02) return;
@@ -57,31 +57,31 @@ function castSunRays(field, glassList, hour, inten, count, offsetDeg = 0) {
   const tdx = Math.sin(br), tdz = -Math.cos(br);
   const baseA = Math.atan2(tdz, tdx);
   for (let n = 0; n < count; n++) {
-    const g = glassList[(Math.random() * glassList.length) | 0];
-    const jit = (Math.random() - 0.5) * 0.22;
+    const g = glassList[(random() * glassList.length) | 0];
+    const jit = (random() - 0.5) * 0.22;
     const a = baseA + jit;
-    castRay(field, g.i - tdx * 2.3, g.j - tdz * 2.3, Math.cos(a), Math.sin(a), power * (0.8 + 0.4 * Math.random()));
+    castRay(field, g.i - tdx * 2.3, g.j - tdz * 2.3, Math.cos(a), Math.sin(a), power * (0.8 + 0.4 * random()));
   }
 }
 
 // 点光源：随机光源向四周发射光线
-function castPointRays(field, lightPts, count) {
+function castPointRays(field, lightPts, count, random) {
   if (!lightPts.length) return;
   for (let n = 0; n < count; n++) {
-    const lp = lightPts[(Math.random() * lightPts.length) | 0];
-    const a = Math.random() * Math.PI * 2;
+    const lp = lightPts[(random() * lightPts.length) | 0];
+    const a = random() * Math.PI * 2;
     castRay(field, lp.i, lp.j, Math.cos(a), Math.sin(a), lp.strength || 1.2);
   }
 }
 
 // 采光主步进（对照原站 lightFrame）：太阳光 + 点光源光线投射 + 墙清零 + 衰减
-export function lightFrame(field, lightPts, hour, inten, dt, offsetDeg = 0) {
+export function lightFrame(field, lightPts, hour, inten, dt, offsetDeg = 0, random = Math.random) {
   const { W, H, SW, light, solid, glass } = field;
   // 收集落地窗格
   const glassList = [];
   for (let j = 1; j <= H; j++) for (let i = 1; i <= W; i++) if (glass[i + SW * j]) glassList.push({ i, j });
-  castSunRays(field, glassList, hour, inten, 90, offsetDeg);
-  castPointRays(field, lightPts, lightPts.length ? 50 : 0);
+  castSunRays(field, glassList, hour, inten, 90, offsetDeg,random);
+  castPointRays(field, lightPts, lightPts.length ? 50 : 0,random);
   // 墙清零 + 半衰期衰减
   const decay = Math.pow(0.5, dt / LIGHT_HALF_LIFE);
   for (let j = 1; j <= H; j++) {

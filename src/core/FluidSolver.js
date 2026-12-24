@@ -1,12 +1,12 @@
 // FluidSolver.js —— 老子的 stable-fluids 求解器
-// 核心：半拉格朗日 + MacCormack 二阶修正 + 压力投影(Jacobi) + 涡量confinement + Brinkman 渗透墙
-// 逐函数对照原站（行号见注释），偏离处标 // ★
+// 速度与浓度共用固壁感知的半拉格朗日平流。压力投影在可流通的相邻格间求解。
 
 import {
-  VEL_PERM, WALL_DYE_DAMP, VORTICITY_EPS_DEFAULT, PROJECT_ITERS,
+  VORTICITY_EPS_DEFAULT, PROJECT_ITERS,
   VEL_HALF_LIFE, DYE_HALF_LIFE_DEFAULT
 } from './FluidField.js';
 import { injectAll as injectWuxing } from '../fengshui/Wuxing.js';
+import {clearPath,project,applyDrag} from './obstacles.js';
 import { lightFrame } from '../fengshui/Solar.js';
 
 export class FluidSolver {
@@ -43,53 +43,42 @@ export class FluidSolver {
   }
 
   // ===== 标准半拉格朗日平流（Stam）。f=输出, f0=源, uu/vv=速度场 =====
-  // dye 用这个（原站 2420 注释：dye 不用 MacCormack，防振铃闪烁）
+  // 速度也使用有界插值，避免在固壁反向回溯时反复放大局部误差。
   advect(f, f0, uu, vv, dt) {
-    const { W, H, SW } = this.f;
+    const { W, H, SW, solid } = this.f;
     for (let j = 1; j <= H; j++) {
       const jSW = j * SW;
       for (let i = 1; i <= W; i++) {
         const c = i + jSW;
         const x = i - dt * uu[c];
         const y = j - dt * vv[c];
-        f[c] = this.sample(f0, x, y, W, H, SW);
-      }
-    }
-  }
-
-  // ===== MacCormack 二阶平流（原站 advectMacCormack @2234）——速度场专用 =====
-  // 正半拉格朗日 → 反半拉格朗日 → 误差补偿 → limiter 防过冲
-  advectMacCormack(f, f0, uu, vv, dt) {
-    const fld = this.f;
-    const { N, W, H, SW, tmpA, tmpB, nu, nv, solid } = fld;
-    // 第一步：正向半拉格朗日
-    this.advect(tmpA, f0, uu, vv, dt);
-    // 第二步：反向（负速度）
-    for (let k = 0; k < N; k++) { nu[k] = -uu[k]; nv[k] = -vv[k]; }
-    this.advect(tmpB, tmpA, nu, nv, dt);
-    // 误差补偿 f = tmpA + 0.5*(f0 - tmpB)，再 clamp 到邻居 min/max（limiter）
-    for (let j = 1; j <= H; j++) {
-      const jSW = j * SW;
-      for (let i = 1; i <= W; i++) {
-        const c = i + jSW;
-        if (solid[c]) { f[c] = 0; continue; }
-        const val = tmpA[c] + 0.5 * (f0[c] - tmpB[c]);
-        const a = f0[c - 1], b = f0[c + 1], cc = f0[c - SW], d = f0[c + SW];
-        let mn = a; if (b < mn) mn = b; if (cc < mn) mn = cc; if (d < mn) mn = d; if (f0[c] < mn) mn = f0[c];
-        let mx = a; if (b > mx) mx = b; if (cc > mx) mx = cc; if (d > mx) mx = d; if (f0[c] > mx) mx = f0[c];
-        f[c] = val < mn ? mn : (val > mx ? mx : val);
+        // 双线性插值不得穿过薄墙或从斜角取到另一侧的值。
+        if(solid[c]||!Number.isFinite(x+y)||x<.5||y<.5||x>W+.5||y>H+.5) { f[c]=0;continue; }
+        const sx=x<i?-1:1, sy=y<j?-SW:SW;
+        if(Math.abs(x-i)<=1 && Math.abs(y-j)<=1){
+          const ax=Math.abs(x-i), ay=Math.abs(y-j);
+          const xWall=solid[c+sx], yWall=solid[c+sy];
+          const a=xWall?f0[c]:f0[c+sx], b=yWall?f0[c]:f0[c+sy];
+          const d=xWall||yWall||solid[c+sx+sy]?f0[c]:f0[c+sx+sy];
+          f[c]=(1-ay)*((1-ax)*f0[c]+ax*a)+ay*((1-ax)*b+ax*d);
+        } else if(clearPath(solid,SW,i,j,x,y)){
+          const k=Math.floor(x)+Math.floor(y)*SW;
+          if(solid[k]||solid[k+1]||solid[k+SW]||solid[k+SW+1]){
+            f[c]=f0[Math.round(x)+Math.round(y)*SW];
+          }else f[c]=this.sample(f0,x,y,W,H,SW);
+        }else f[c]=f0[c];
       }
     }
   }
 
   // ===== 涡量场（原站 computeCurl @2210）：curl = ∂v/∂x - ∂u/∂y =====
   computeCurl() {
-    const { W, H, SW, u, v, curl } = this.f;
+    const { W, H, SW, u, v, curl, solid } = this.f;
     for (let j = 1; j <= H; j++) {
       const jSW = j * SW;
       for (let i = 1; i <= W; i++) {
         const c = i + jSW;
-        curl[c] = 0.5 * (v[c + 1] - v[c - 1]) - 0.5 * (u[c + SW] - u[c - SW]);
+        curl[c] = solid[c]?0:0.5 * (v[c + 1] - v[c - 1]) - 0.5 * (u[c + SW] - u[c - SW]);
       }
     }
   }
@@ -116,56 +105,7 @@ export class FluidSolver {
     }
   }
 
-  // ===== 压力投影（原站 project @2252）——Jacobi iters 次，保证不可压缩 =====
-  // 墙体分模式：风场硬清零，其他模式 Brinkman 阻尼
-  project(iters) {
-    const { W, H, SW, u, v, p, div, solid, glass } = this.f;
-    // 散度全场（原站 2256：墙内速度有 Brinkman 残值，压力场连续）
-    for (let j = 1; j <= H; j++) {
-      const jSW = j * SW;
-      for (let i = 1; i <= W; i++) {
-        const c = i + jSW;
-        div[c] = -0.5 * (u[c + 1] - u[c - 1] + v[c + SW] - v[c - SW]);
-        p[c] = 0;
-      }
-    }
-    // Jacobi 迭代：p = (div + Σ邻居p) / 4
-    for (let k = 0; k < iters; k++) {
-      for (let j = 1; j <= H; j++) {
-        const jSW = j * SW;
-        for (let i = 1; i <= W; i++) {
-          const c = i + jSW;
-          p[c] = (div[c] + p[c - 1] + p[c + 1] + p[c - SW] + p[c + SW]) / 4;
-        }
-      }
-    }
-    // 减压力梯度 + 墙体处理（玻璃=关着的窗：speed 也挡风；开窗走 solid=0 由结构件 restamp 控制）
-    const isSpeed = (this.mode === 'speed');
-    const isBlock = (cc) => solid[cc] !== 0;
-    for (let j = 1; j <= H; j++) {
-      const jSW = j * SW;
-      for (let i = 1; i <= W; i++) {
-        const c = i + jSW;
-        if (isBlock(c)) {
-          if (isSpeed) {
-            if (i > 1 && i < W && j > 1 && j < H) { u[c] = 0; v[c] = 0; }    // 实墙清零
-            else { u[c] *= VEL_PERM; v[c] *= VEL_PERM; }                    // 外边界渗透
-          } else {
-            u[c] *= VEL_PERM; v[c] *= VEL_PERM;   // Brinkman 阻尼（不清零）
-          }
-          continue;
-        }
-        // 压力采样跳过实墙（玻璃参与压力场，保证透风连续）
-        let pl = p[c], pr = p[c], pt = p[c], pb = p[c];
-        if (!isBlock(c - 1))  pl = p[c - 1];
-        if (!isBlock(c + 1))  pr = p[c + 1];
-        if (!isBlock(c - SW)) pt = p[c - SW];
-        if (!isBlock(c + SW)) pb = p[c + SW];
-        u[c] -= 0.5 * (pr - pl);
-        v[c] -= 0.5 * (pb - pt);
-      }
-    }
-  }
+  project(iters) { project(this.f,iters); }
 
   // ===== 炁流模式步进（原站 step energy 分支 @2406-2430）=====
   stepEnergy(dt) {
@@ -175,10 +115,11 @@ export class FluidSolver {
     const { W, H, SW, u, v, u0, v0, dye, dye0, solid, structMask } = f;
     // 存旧速度（平流源）
     u0.set(u); v0.set(v);
-    // 速度 MacCormack 平流（保持涡旋不糊）
-    this.advectMacCormack(u, u0, u0, v0, dt);
-    this.advectMacCormack(v, v0, u0, v0, dt);
-    // 涡量 + confinement（炁流减弱到 0.8，防 dye 被搅乱）
+    // 两个分量均从同一份上一步速度场取样。
+    this.advect(u, u0, u0, v0, dt);
+    this.advect(v, v0, u0, v0, dt);
+    // 阻力、涡量约束与压力投影
+    applyDrag(this.f,dt);
     this.computeCurl();
     this.vorticityConfinement(dt, 1.5);   // 炁流涡量增强(0.8→1.5)：遇阻绕流扩散更强
     // 压力投影
@@ -186,7 +127,7 @@ export class FluidSolver {
     // dye 标准半拉格朗日平流（不用 MacCormack，防振铃）
     dye0.set(dye);
     this.advect(dye, dye0, u, v, dt);
-    // 速度自然衰减 + 结构硬阻挡 + 墙 Brinkman + dye 衰减
+    // 速度自然衰减 + 结构硬阻挡 + 墙体隔离 + dye 衰减
     // 炁流模式：速度半衰期 2.5s（对齐参考版：高初速推动 dye 远距离扩散，短半衰让流场和缓）
     const velDecay = Math.pow(0.5, dt / VEL_HALF_LIFE);
     const dyeDecay = Math.pow(0.5, dt / this.dyeDecayT);
@@ -195,8 +136,14 @@ export class FluidSolver {
       for (let i = 1; i <= W; i++) {
         const c = i + jSW;
         if (structMask[c]) { u[c] = 0; v[c] = 0; dye[c] = 0; continue; }  // 五行结构硬阻挡
-        if (solid[c]) { u[c] *= VEL_PERM; v[c] *= VEL_PERM; dye[c] *= WALL_DYE_DAMP; }
-        else { u[c] *= velDecay; v[c] *= velDecay; dye[c] *= dyeDecay; if (this.palaceDrain) dye[c] *= this.palaceDrain[c]; }
+        if (solid[c]) { u[c]=v[c]=dye[c]=0; }
+        else {
+          u[c] *= velDecay;
+          v[c] *= velDecay;
+          dye[c] *= dyeDecay;
+          // 九星保留率按秒定义，不能按帧连乘。
+          if (this.palaceDrain) dye[c] *= Math.pow(this.palaceDrain[c], dt);
+        }
       }
     }
   }
@@ -220,17 +167,22 @@ export class FluidSolver {
       v[c] += (wvy - v[c]) * blend;
       dye[c] += this.windSpeed * 0.12 * dt;          // 环境风注入风迹 dye（流动路径可见）
     };
-    if (Math.abs(vy) >= Math.abs(vx)) {                // 南北向风
-      if (vy > 0) { for (let d = 0; d < emitDepth; d++) { const fj = 1 + d; if (fj > H) break; for (let fi = 1; fi <= W; fi++) emit(fi, fj); } }
-      else { for (let d = 0; d < emitDepth; d++) { const fj = H - d; if (fj < 1) break; for (let fi = 1; fi <= W; fi++) emit(fi, fj); } }
-    } else {                                           // 东西向风
-      if (vx > 0) { for (let d = 0; d < emitDepth; d++) { const fi = 1 + d; if (fi > W) break; for (let fj = 1; fj <= H; fj++) emit(fi, fj); } }
-      else { for (let d = 0; d < emitDepth; d++) { const fi = W - d; if (fi < 1) break; for (let fj = 1; fj <= H; fj++) emit(fi, fj); } }
+    // 入流带自边缘向内扫描，遇到第一面墙即停止。
+    const vertical=Math.abs(vy)>=Math.abs(vx);
+    const sign=vertical?Math.sign(vy):Math.sign(vx);
+    for(let lane=1;lane<=(vertical?W:H);lane++){
+      for(let d=0;d<Math.min(emitDepth,vertical?H:W);d++){
+        const i=vertical?lane:(sign>0?1+d:W-d);
+        const j=vertical?(sign>0?1+d:H-d):lane;
+        if(solid[i+j*SW])break;
+        emit(i,j);
+      }
     }
     // 速度场平流（对齐原站 stepSpeed @2506：风场速度也 advect，否则注入的速度静态堆积、毫无流动感）
     u0.set(u); v0.set(v);
     this.advect(u, u0, u0, v0, dt);
     this.advect(v, v0, u0, v0, dt);
+    applyDrag(this.f,dt);
     this.computeCurl();
     this.vorticityConfinement(dt, 1.5);                // 风场涡量：遇阻绕流（3.0 放大速度爆全黄→1.5 适中）
     this.project(PROJECT_ITERS);                       // 墙硬清零（speed 模式）
@@ -256,7 +208,7 @@ export class FluidSolver {
 
   // 采光模式：南侧落地窗(glass)注入光能 → 扩散 → 衰减（对照原站 light 场，半衰期10s）
   stepLight(dt) {
-    lightFrame(this.f, this.lightPts, this.sunHour, this.sunInten, dt, this.lightOffset || 0);   // lightOffset=户型朝向偏移（地理→网格太阳方位）
+    lightFrame(this.f, this.lightPts, this.sunHour, this.sunInten, dt, this.lightOffset || 0, this.random);   // lightOffset=户型朝向偏移（地理→网格太阳方位）
   }
 
   // 设置五行结构：存结构 + 标记 structMask（结构中心格硬阻挡，对照原站 structMask）
@@ -279,7 +231,7 @@ export class FluidSolver {
         const ii = i + di, jj = j + dj;
         if (ii < 1 || jj < 1 || ii > W || jj > H) continue;
         const c = ii + SW * jj;
-        if (solid[c]) continue;
+        if (!clearPath(solid,SW,i,j,ii,jj)) continue;
         const dd = Math.sqrt(di * di + dj * dj);
         if (dd > r) continue;
         dye[c] = Math.min(2, dye[c] + amount * (1 - dd / r));
@@ -295,7 +247,7 @@ export class FluidSolver {
         const ii = i + di, jj = j + dj;
         if (ii < 1 || jj < 1 || ii > W || jj > H) continue;
         const c = ii + SW * jj;
-        if (solid[c]) continue;
+        if (!clearPath(solid,SW,i,j,ii,jj)) continue;
         u[c] += vx; v[c] += vy;
       }
     }
@@ -331,7 +283,7 @@ export class FluidSolver {
           if (Math.abs(angDiff) > halfFan) continue;           // 扇形锥外不注
           const angWgt = Math.cos((angDiff / halfFan) * (Math.PI / 2));  // 中心1→边缘0
           const wgt = angWgt * (1 - dd / r);
-          if (wgt <= 0) continue;
+          if (wgt <= 0 || !clearPath(solid,SW,p.i,p.j,ii,jj)) continue;
           const bl = blend * wgt;
           u[c] += (Math.cos(cellA) * speed - u[c]) * bl;       // 径向扇形速度（喷射流）
           v[c] += (Math.sin(cellA) * speed - v[c]) * bl;
@@ -359,7 +311,7 @@ export class FluidSolver {
           const dd = Math.sqrt(ox * ox + oy * oy);
           if (dd > r || dd < 0.5) continue;
           const align = (ox * dx + oy * dz) / dd;   // 与吹出方向的夹角余弦
-          if (align < 0.25) continue;               // 只吹前方锥形（背面/侧面不吹）
+          if (align < 0.25 || !clearPath(solid,SW,s.i,s.j,ii,jj)) continue;               // 只吹前方锥形（背面/侧面不吹）
           const wgt = (1 - dd / r) * align;         // 正前方最强
           const blend = Math.min(1, dt * 12) * wgt;  // 更快达到目标风速（风更硬）
           u[c] += (dx * speed - u[c]) * blend;

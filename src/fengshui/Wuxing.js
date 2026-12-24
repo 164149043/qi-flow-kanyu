@@ -1,3 +1,4 @@
+import {clearPath} from '../core/obstacles.js';
 // Wuxing.js —— 五行结构能量注入（对照原站 injectAll @2291）
 // 金·凝聚 / 木·生发 / 水·流动 / 火·升散 / 土·承载，对气场(dye/velocity)不同作用
 
@@ -24,7 +25,7 @@ export function injectAll(field, structs, dt) {
         const c = ii + SW * jj;
         if (solid[c]) continue;
         const dd = Math.sqrt(ex * ex + ej * ej);
-        if (dd > er) continue;
+        if (dd > er || !clearPath(solid,SW,s.i,s.j,ii,jj)) continue;
         const wgt = 1 - dd / er;
         switch (s.element) {
           case 'metal': {                        // 金·凝聚：减速沉淀 + 微聚能

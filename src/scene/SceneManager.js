@@ -1,5 +1,6 @@
 // SceneManager.js —— 老子的 Three.js 3D 场景总管
 // 对照原站 3162-3210: WebGLRenderer + PerspectiveCamera(50) + 地板 + 热力图CanvasTexture贴Plane
+import { frameDistance, planBounds } from './Framing.js';
 import * as THREE from 'three-next';
 import { OrbitControls } from 'three-next/examples/jsm/controls/OrbitControls.js';
 
@@ -28,8 +29,8 @@ export class SceneManager {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.target.set(0, 0, this.viewLiftZ());   // PC 居中(0)，手机偏上(FD*0.4 躲 bottom sheet)——断点与 CSS 820px 一致
-    this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;   // 鼠标：左键拖=平移（main.js 设 LEFT）、右键=旋转；触摸手势不受影响
+    this.controls.target.set(0, 0, 0);
+    this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;  // 不让相机钻到地板下
     this.controls.minDistance = this.FW * 0.3;
     this.controls.maxDistance = this.FW * 8;
@@ -44,11 +45,17 @@ export class SceneManager {
     // 地板（浅灰，大画布——远超模拟域的开阔感；域外点击给"域外无流体场"提示）
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(this.FW * 4.2, this.FD * 4.2),
-      new THREE.MeshStandardMaterial({ color: 0xd8dde4, roughness: 0.92 })
+      new THREE.MeshBasicMaterial({ color: 0xe1e5eb })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.002;
     this.scene.add(floor);
+    // 以一米为间隔标出场景外缘的尺度，不覆盖热力图。
+    const grid=new THREE.GridHelper(100,100,0x94a7b4,0x94a7b4);
+    grid.material.transparent=true;
+    grid.material.opacity=0.18;
+    grid.material.depthWrite=false;
+    this.scene.add(grid);
 
     // 热力图 plane：把 HeatmapRenderer 的 canvas 当纹理贴地板（原站 heatPlane @3193）
     this.heatTex = new THREE.CanvasTexture(heatCanvas);
@@ -66,8 +73,11 @@ export class SceneManager {
     this.wallsGroup = new THREE.Group();
     this.scene.add(this.wallsGroup);
 
+    this.container=container;
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    this.observer=new ResizeObserver(()=>this.resize());
+    this.observer.observe(container);
+    this.controls.addEventListener('start',()=>this.releaseCamera());
   }
 
   // 网格坐标 (i,j) [1..W, 1..H] → 世界坐标 (x,z)，与 WallBuilder 对齐
@@ -90,6 +100,13 @@ export class SceneManager {
 
   /** 相机补间飞抵（easeInOutQuad，~350ms）——俯视/复位视角用，比瞬跳柔和 */
   viewTo(pos, target, ms = 350) {
+    cancelAnimationFrame(this.flight);
+    if(ms===0 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.camera.position.copy(pos);
+      this.controls.target.copy(target);
+      this.controls.update();
+      return;
+    }
     const p0 = this.camera.position.clone(), t0 = this.controls.target.clone();
     const p1 = pos.clone(), t1 = target.clone();
     const start = performance.now();
@@ -99,29 +116,44 @@ export class SceneManager {
       this.camera.position.lerpVectors(p0, p1, e);
       this.controls.target.lerpVectors(t0, t1, e);
       this.controls.update();
-      if (k < 1) requestAnimationFrame(step);
+      if (k < 1) this.flight=requestAnimationFrame(step);
     };
-    requestAnimationFrame(step);
+    this.flight=requestAnimationFrame(step);
   }
 
-  /** 正上方整体鸟瞰（站在建筑正上方往下看的俯瞰图）：target=建筑正中心纯居中；z 微偏 5% 防极点奇异定住方位 */
-  viewTop() {
-    this.viewTo(new THREE.Vector3(0, this.FW * 1.55, this.FD * 0.05), new THREE.Vector3(0, 0, 0));
+  releaseCamera() {
+    cancelAnimationFrame(this.flight);
+    this.framed=false;
   }
 
-  /** 视口断点的 target Z 偏移：PC(>820px) 居中；手机偏上躲 bottom sheet（与 CSS 断点一致） */
-  viewLiftZ() { return innerWidth <= 820 ? this.FD * 0.4 : 0; }
-
-  /** 恢复默认斜俯视（与构造时进场位姿一致）——旋转/缩放飞了一键回家 */
-  viewDefault() {
-    this.viewTo(new THREE.Vector3(this.FW * 1.2, this.FW * 1.35, this.FD * 1.6), new THREE.Vector3(0, 0, this.viewLiftZ()));
+  setPlan(mask, height, direction) {
+    this.bounds=planBounds(mask,this.W,this.H,this.cell,height);
+    if(direction) this.direction=direction.normalize();
+    this.viewDefault(false);
   }
+
+  fit(top, animate) {
+    this.top=top;
+    this.framed=true;
+    const {center,half}=this.bounds;
+    const heading=this.direction || new THREE.Vector3(.36,.82,.49).normalize();
+    const dir=top?new THREE.Vector3(heading.x*.001,1,heading.z*.001).normalize():heading;
+    const {clientWidth:w,clientHeight:h}=this.container;
+    const usable=Math.min(.91,Math.max(.50,(h-142)/h));
+    const d=frameDistance(half,dir,this.camera.fov,w/h,usable);
+    this.viewTo(center.clone().addScaledVector(dir,d),center,animate?350:0);
+  }
+
+  viewTop(){ this.fit(true,true); }
+  viewDefault(animate=true){this.fit(false,animate);}
 
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
-    this.camera.aspect = w / h;
+    const {clientWidth:w,clientHeight:h}=this.container;
+    if(!w||!h)return;
+    this.camera.aspect=w/h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w,h);
+    if(this.framed) this.fit(this.top,false);
   }
 
   render() {

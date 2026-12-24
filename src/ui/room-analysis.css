@@ -1,0 +1,191 @@
+.room-head,
+.room-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 72px;
+  align-items: center;
+  text-align: right;
+  width: 100%;
+  padding: 0 7px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.room-head {
+  margin-bottom: 4px;
+}
+.room-head :first-child,
+.room-list button :first-child {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-list {
+  max-height: 234px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.room-list button {
+  min-height: 35px;
+  border: 1px solid transparent;
+  margin-bottom: 3px;
+  color: var(--ink);
+  position: relative;
+  background: linear-gradient(to right, #e2f1ee var(--level), #f4f7f7 var(--level));
+  transition: none;
+}
+.room-list button b {
+  color: var(--teal);
+  font-weight: 600;
+}
+.room-list button:hover,
+.room-list button[aria-pressed='true'] {
+  border-color: var(--teal);
+}
+.room-list [aria-pressed='true'] :first-child {
+  font-weight: 700;
+}
+.room-tip,
+.room-progress {
+  margin-top: 7px;
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--muted);
+}
+.room-progress:empty {
+  display: none;
+}
+.room-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+#recordRooms {
+  flex: 1;
+  background: var(--teal);
+  border-color: var(--teal);
+  color: white;
+  font-weight: 600;
+}
+#recordRooms:hover {
+  background: #16444b;
+}
+#roomComparison {
+  margin: auto;
+  padding: 24px 26px;
+  border: none;
+  width: min(820px, 95vw);
+  border-radius: 16px;
+  max-height: 92dvh;
+  background: var(--panel);
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+#roomComparison::backdrop {
+  background: #122e407a;
+  backdrop-filter: blur(3px);
+}
+#roomComparison > button {
+  float: right;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 21px;
+  line-height: 1;
+  border-radius: 50%;
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  background: #f0f6f6;
+  border: none;
+}
+.room-results .room-finding {
+  color: var(--teal);
+  font-weight: 600;
+  margin-top: 8px;
+}
+.room-results h2 {
+  font-size: 19px;
+  margin-bottom: 12px;
+}
+.room-results p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.room-results table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.room-scroll {
+  margin: 16px 0;
+  overflow: auto;
+}
+.room-results th,
+.room-results td {
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.room-results th:first-child,
+.room-results td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.room-results th {
+  color: var(--teal);
+  background: var(--pale);
+}
+.room-results small,
+.room-results .room-old {
+  color: var(--muted);
+  font-size: 12px;
+}
+.room-results small {
+  display: block;
+}
+.room-results .rise {
+  color: #116d70;
+}
+.room-results .fall {
+  color: #996018;
+}
+@media (max-width: 680px) {
+  #roomComparison {
+    padding: 16px;
+  }
+  #roomComparison :is(th, td) {
+    padding: 6px 2px;
+    font-size: 12px;
+  }
+  #roomComparison .room-old {
+    display: block;
+  }
+  #roomComparison table {
+    min-width: 290px;
+  }
+  #roomComparison :is(small, .room-old) {
+    font-size: 11px;
+  }
+  #roomComparison .room-results p {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  #roomComparison .room-results h2 {
+    line-height: 36px;
+  }
+  #roomComparison .room-scroll {
+    margin: 10px 0;
+  }
+  #roomComparison :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    background: #f0f6f6;
+  }
+  .room-list button {
+    min-height: 42px;
+  }
+}

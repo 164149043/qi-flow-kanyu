@@ -2,19 +2,36 @@
 // 通信：主线程 postMessage 指令 → Worker 算 step → 回传 dye/u/v（Transferable 零拷贝）
 // 这就是补原站"流体跑主线程"那个工程硬伤
 
+import { benchmark } from './benchmark.js';
 import { FluidField } from './FluidField.js';
 import { FluidSolver } from './FluidSolver.js';
 
 let field = null;
 let solver = null;
+// 风迹也会写入 dye。不同模式保留各自的演化场，只共享户型和结构遮挡。
+const modes=new Map();
+function switchMode(mode){
+  if(solver.mode===mode)return;
+  if(!modes.has(mode)){
+    const next=new FluidField(field.W,field.H);
+    for(const k of ['solid','glass','structMask','drag']) next[k]=field[k];
+    modes.set(mode,next);
+  }
+  field=solver.f=modes.get(mode);
+  solver.mode=mode;
+}
 
 self.onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
+    case 'benchmark':
+      self.postMessage(benchmark(m));
+      break;
     case 'init': {
       field = new FluidField(m.W, m.H);
       solver = new FluidSolver(field);
       solver.mode = m.mode || 'energy';
+      modes.clear();modes.set(solver.mode,field);
       if (m.solid) field.solid.set(new Uint8Array(m.solid));   // 户型墙体
       if (m.glass) field.glass.set(new Uint8Array(m.glass));
       if (m.structMask) field.structMask.set(new Uint8Array(m.structMask));
@@ -22,7 +39,7 @@ self.onmessage = (e) => {
       break;
     }
     case 'setMode':
-      if (solver) solver.mode = m.mode;
+      if (solver) switchMode(m.mode);
       break;
     case 'setDyeDecay':
       if (solver) solver.dyeDecayT = m.T;
@@ -34,7 +51,7 @@ self.onmessage = (e) => {
       if (solver) solver.setStructs(m.structs);
       break;
     case 'resetField':
-      if (field) field.reset();   // 清 dye/u/v/p（保留户型 solid/glass）
+      for(const f of modes.values())f.reset();   // 清 dye/u/v/p（保留户型 solid/glass）
       break;
     case 'setSun':
       if (solver) { solver.sunHour = m.hour; solver.sunInten = m.inten; }
@@ -61,16 +78,25 @@ self.onmessage = (e) => {
       if (solver) solver.windBearing = m.bearing;
       break;
     case 'clearField':   // 清指定场：dye(炁)/wind(风)/light(光)/all
-      if (field) {
+      for(const field of modes.values()) {
         const t = m.field;
         if (t === 'dye' || t === 'all') { field.dye.fill(0); field.dye0.fill(0); }
         if (t === 'wind' || t === 'all') { field.u.fill(0); field.v.fill(0); field.u0.fill(0); field.v0.fill(0); }
         if (t === 'light' || t === 'all') { field.light.fill(0); field.light0.fill(0); }
       }
       break;
+    case 'setDrag':
+      if(field)field.drag.set(m.drag);
+      break;
     case 'setMask': {
       if (!field) break;
-      if (m.solid) field.solid.set(new Uint8Array(m.solid));
+      if (m.solid) {
+        field.solid.set(m.solid);
+        // 刚关上的门窗中不保留可影响相邻网格的速度和染料。
+        for(const f of modes.values())for(let c=0;c<f.N;c++){
+          if(f.solid[c])f.u[c]=f.v[c]=f.dye[c]=f.curl[c]=0;
+        }
+      }
       if (m.glass) field.glass.set(new Uint8Array(m.glass));
       break;
     }
@@ -84,13 +110,13 @@ self.onmessage = (e) => {
       if (!solver) break;
       solver.step(m.dt);
       // 拷贝 + Transferable 回传（采光模式回传 light 作 dye，其余回传 dye）
-      // 风场热力图要涡量场（速度40%+涡量60%），curl 一起回传
+      // 风场热图同时显示速度和涡量。
       const src = (solver.mode === 'light') ? field.light : field.dye;
       const dye = new Float32Array(src);
       const u = new Float32Array(field.u);
       const v = new Float32Array(field.v);
       const curl = new Float32Array(field.curl);
-      const msg = { type: 'frame', dye, u, v, curl, W: field.W, H: field.H, SW: field.SW, t: solver.simTime };
+      const msg = { type: 'frame', mode: solver.mode, revision:m.revision, dye, u, v, curl, W: field.W, H: field.H, SW: field.SW, t: solver.simTime };
       const transfer = [dye.buffer, u.buffer, v.buffer, curl.buffer];
       self.postMessage(msg, transfer);
       break;

@@ -1,0 +1,43 @@
+.nav a.home-link,
+.qi-nav a.home-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pine, var(--teal));
+  text-decoration: none;
+  font: 500 13px system-ui, sans-serif;
+  white-space: nowrap;
+}
+.nav a.home-link:hover,
+.qi-nav a.home-link:hover {
+  background: #1578620d;
+  border-color: currentColor;
+}
+.home-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.home-house {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .nav a.home-link,
+  .qi-nav a.home-link {
+    width: 36px;
+    padding: 0;
+  }
+  .home-link span,
+  .home-arrow {
+    display: none;
+  }
+  .home-house {
+    display: block;
+  }
+}

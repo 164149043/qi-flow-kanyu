@@ -3,10 +3,8 @@
 // 对照原站 1217-1219: var W,H,SW=W+2,SH=H+2,N=SW*SH, IX(i,j)=i+SW*j
 
 // ===== 原站定值常量（深审查扒出来的硬货，别瞎改）=====
-export const VEL_PERM = 0.05;            // 墙内速度渗留率/帧（原站 2289：1格渗后剩5%，厚墙挡死）
-export const WALL_DYE_DAMP = 0.92;       // 墙内能量衰减率/帧（原站 2290：每帧留92%，缓渗不清零）
 export const VORTICITY_EPS_DEFAULT = 2.5;// 涡量约束强度默认（风场用；炁流模式临时降到 0.8）
-export const PROJECT_ITERS = 40;         // 压力投影 Jacobi 迭代次数（原站 step 调用 project(40)）
+export const PROJECT_ITERS = 40;         // 压力投影迭代次数（原站 step 调用 project(40)）
 export const VEL_HALF_LIFE = 2.5;        // 速度自然衰减半衰期秒（原站 pow(0.5,dt/2.5)）
 export const DYE_HALF_LIFE_DEFAULT = 12;// dye 全局衰减半衰期秒（炁流长距离扩散：炁传到场边缘仍有余量）
 
@@ -32,10 +30,8 @@ export class FluidField {
     this.light = mk();  this.light0 = mk();
     // 压力 / 散度 / 涡量
     this.p = mk();  this.div = mk();  this.curl = mk();
-    // MacCormack 临时场 + 反向速度（预分配，别每帧 new，GC 会哭）
-    this.tmpA = mk();  this.tmpB = mk();
-    this.nu = mk();    this.nv = mk();
     // mask 场（0/1）
+    this.drag = mk();     // 家具阻力，独立于墙体和透光层
     this.solid = new Uint8Array(N);      // 墙
     this.glass = new Uint8Array(N);      // 玻璃（落地窗，透光挡风）
     this.structMask = new Uint8Array(N); // 五行结构（硬阻挡，无渗透）
@@ -53,7 +49,7 @@ export class FluidField {
   }
 
   clearMask() {
-    this.solid.fill(0); this.glass.fill(0);
+    this.solid.fill(0); this.glass.fill(0); this.drag.fill(0);
     this.structMask.fill(0); this.courtyardInner.fill(0);
   }
 

@@ -44,7 +44,14 @@ export function flyStars(centerStar) {
 // 网格 (i,j, 1-based) → 九宫方位（3×3：i 小西/中/东，j 小北/中/南）
 // f=分野范围(0.4~1)：九宫网格套在域中心 f 比例区间内，区间外格子 clamp 归最近外圈宫
 // （上传户型有大有小——f 收缩让九宫套住户型而非铺满全域；f=1 退化为全域分野=旧行为）
-export function palaceDir(i, j, W, H, f = 1) {
+export function palaceDir(i, j, W, H, f = 1, offset = 0) {
+  // 对地板旋转做逆变换。坐标以单元格中心计，保持九宫标签和聚散作用范围一致。
+  if(offset) {
+    const a=offset*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
+    const x=i-.5-W/2, z=j-.5-H/2;
+    i=x*c-z*s+W/2+.5;
+    j=x*s+z*c+H/2+.5;
+  }
   const x0 = W * (1 - f) / 2, x1 = W * (1 + f) / 2;
   const y0 = H * (1 - f) / 2, y1 = H * (1 + f) / 2;
   const ci = i <= x0 + (x1 - x0) / 3 ? '西' : (i <= x0 + (x1 - x0) * 2 / 3 ? '中' : '东');
@@ -71,13 +78,13 @@ export function palaceInfluenceText(starN) {
 
 // 生成 palaceDrain 数组（每格衰减系数，连续档）：吉星聚炁 凶星泄炁，炁流模式泄耗 dye
 // f=分野范围（与悬浮九宫盘同一 palaceScale——视觉分野与物理泄耗同步收缩）
-export function buildPalaceDrain(W, H, SW, year, f = 1) {
+export function buildPalaceDrain(W, H, SW, year, f = 1, offset = 0) {
   const center = yearCenterStar(year);
   const stars = flyStars(center);
   const drain = new Float32Array(SW * (H + 2));
   for (let j = 1; j <= H; j++) {
     for (let i = 1; i <= W; i++) {
-      const dir = palaceDir(i, j, W, H, f);
+      const dir = palaceDir(i, j, W, H, f, offset);
       const starN = stars[dir] || center;
       const c = i + SW * j;
       drain[c] = starDrain(starN);

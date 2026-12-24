@@ -194,7 +194,8 @@ export class KanyuStage {
       if (drawActive && e.pointerId === drawPointerId) {   // 画笔抬起 → 笔画定稿
         drawActive = false; drawPointerId = null;
         this._didDrag = true;   // 手绘落笔同样抑制后续 click（防误触格局标注/扇区弹窗）
-        this.onDraw?.up?.(e);
+        if (e.type === 'pointercancel') this.onDraw?.cancel?.();
+        else this.onDraw?.up?.(e);
         return;
       }
       if (pointers.size < 2) pinch = null; // 捏合结束（含双指抬一指回单指：pointers 存的是各指最新坐标，天然无跳变）

@@ -2,9 +2,6 @@
 // 把引擎层丢弃的场数据（浓度/速度/涡量）+ 纯函数风水算法（八宅/九星/采光）
 // 可视化成实时读数，填 PRODUCT.md 标的"数值化解读"缺口。
 // 浮层铁律：单一半透明面板 + 雾线分节，非 SaaS 卡片堆叠。
-// 与罗盘视觉层解耦：五节恒全显，只响应数据变化，不受模式/八宅九星开关控制。
-// 画法与 CompassInstrument 同源：骨架霁青 #2b6cb0、雾线 #c8ccd4、读数赭金 #c77800、bearing→(cx+r·sinb, cy−r·cosb)。
-
 import { bazhaiCompute } from '../fengshui/Bazhai.js';
 import { yearCenterStar, flyStars, JIUXING_STARS } from '../fengshui/Jiuxing.js';
 import { sunAltitude } from '../fengshui/Solar.js';
@@ -13,15 +10,9 @@ import { sunAltitude } from '../fengshui/Solar.js';
 const QI_STOPS = ['#0a5a24', '#3fae2a', '#a5d400', '#ffe600', '#ff8c00', '#ff1e00'];
 const AERO_STOPS = ['#0a1450', '#143cb4', '#1ea0dc', '#78dce6', '#ffdc50', '#ff321e'];
 // 环形仪表随模式换含义（表盘小标），与主界面 MODE_SUB 同词
-const RING_CAP = { energy: '气流强度', speed: '风速涡量', light: '采光系数' };
+const RING_CAP = { energy: '平均炁浓度', speed: '平均流速', light: '光源输入' };
 const WIND8NAME = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
 const dirName = d => WIND8NAME[Math.round(d / 45) % 8];
-// 环形档位文案（0-100 分四档，随模式切换语义）
-const TIER = {
-  energy: [['炁场微弱', 30], ['和缓', 60], ['良好', 85], ['充沛', 101]],
-  speed: [['气流静止', 30], ['微动', 60], ['流通', 85], ['强盛', 101]],
-  light: [['采光不足', 30], ['偏暗', 60], ['充足', 85], ['明亮', 101]],
-};
 const FONT = 'system-ui,"Microsoft YaHei",sans-serif';
 
 export class DataPanel {
@@ -34,6 +25,7 @@ export class DataPanel {
     this._buildDOM();
     this._setupCanvases();
     this._bindRadar();
+    this.setMode(this.mode);
   }
 
   _bindRadar() {
@@ -53,19 +45,20 @@ export class DataPanel {
     const el = document.createElement('div');
     el.className = 'dp-panel';
     el.innerHTML = `
-      <div class="dp-head">堪舆数据</div>
-      <details class="dp-sec" open><summary>气流仪表</summary>
+      <div class="dp-head">实时分析</div>
+      <details class="dp-sec" open><summary id="metric-title">炁流概况</summary>
         <div class="dp-inst-row">
           <div class="dp-inst"><canvas class="dp-cv" data-k="ring" style="width:92px;height:104px"></canvas><div class="dp-inst-cap" data-k="ringCap">${RING_CAP[this.mode]}</div></div>
           <div class="dp-inst"><canvas class="dp-cv" data-k="rose" style="width:92px;height:104px"></canvas><div class="dp-inst-cap" data-k="windCap">风向</div></div>
         </div>
-        <div class="dp-sub" data-k="ringSub">--</div>
+        <div class="dp-sub" data-k="ringSub">正在计算</div>
+        <div class="metric-note"></div>
       </details>
-      <details class="dp-sec" open><summary>采光曲线</summary>
+      <details class="dp-sec sun-graph"><summary>日光输入曲线</summary>
         <canvas class="dp-cv" data-k="light" style="width:224px;height:84px"></canvas>
-        <div class="dp-sub">相对采光系数（非 lux）</div>
+        <div class="dp-sub">太阳高度变化 · 不含室内遮挡</div>
       </details>
-      <details class="dp-sec" open><summary>八宅能量</summary>
+      <details class="dp-sec" open><summary>八宅方位</summary>
         <canvas class="dp-cv" data-k="radar" style="width:224px;height:126px"></canvas>
         <div class="dp-sub" data-k="radarSub">--</div>
         <div class="dp-detail" data-k="bzDetail">点雷达方位查看八宅吉凶</div>
@@ -82,6 +75,7 @@ export class DataPanel {
       ringSub: el.querySelector('[data-k="ringSub"]'),
       radarSub: el.querySelector('[data-k="radarSub"]'),
     };
+    this.note=el.querySelector('.metric-note');
     this.ringCap = el.querySelector('[data-k="ringCap"]');
     this.windCap = el.querySelector('[data-k="windCap"]');
     this.gridEl = el.querySelector('[data-k="grid"]');
@@ -110,9 +104,20 @@ export class DataPanel {
   // ===== 模式切换：只切环形表盘含义与小标，其余节与模式无关全显 =====
   setMode(m) {
     this.mode = m;
+    this.metricEMA=.0001;
+    this.el.querySelector('#metric-title').textContent={energy:'炁流概况',speed:'风场概况',light:'采光概况'}[m];
+    this.el.querySelector('.sun-graph').open=m==='light';
+    this.note.textContent={
+      energy:'统计整个模拟范围的非墙体区域，含室外。色带表示相对浓度。',
+      speed:'仪表统计全域非墙体区域。热图综合流速与涡量，颜色不代表绝对风速。',
+      light:'仪表显示日光与人工光源的输入强度，室内分布请看热图。'
+    }[m];
     this.ringCap.textContent = RING_CAP[m];
     if (m === 'light') { if (this.lastSun) this.updateSun(this.lastSun); }
-    else if (this.lastFluid) this.updateFluid(this.lastFluid);
+    else {
+      this._drawRing(0,0,null);
+      this.sub.ringSub.textContent='等待当前模式的数据';
+    }
   }
 
   // ===== 流体环形：8036 格单遍扫描 → 自归一 EMA → score 0-100 + 档位 =====
@@ -163,31 +168,31 @@ export class DataPanel {
       ctx.lineCap = 'butt';
     }
     // 空态：场未起（无源/无风）→ 邀请而非无意义的 0.00
-    const idle = metric < 0.005;
+    const idle = metric < 0.00001;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (idle) {
       ctx.fillStyle = '#999'; ctx.font = '600 13px ' + FONT;
       ctx.fillText('静', cx, cy - 6);
       ctx.fillStyle = '#999'; ctx.font = '11px ' + FONT;
-      ctx.fillText('未起炁', cx, cy + 11);
-      this.sub.ringSub.textContent = '放置炁口 / 风口后开始计量';
+      ctx.fillText(this.mode==='light'?'无光源':this.mode==='speed'?'无风':'未起炁', cx, cy + 11);
+      this.sub.ringSub.textContent = this.mode==='speed'?'开启环境风或放置风口':'放置炁口或五行元素';
       return;
     }
     // 中心 metric 绝对值（赭金 12/600）——放源后数值明显变化
-    ctx.fillStyle = '#c77800'; ctx.font = '600 12px ' + FONT;
-    ctx.fillText(metric.toFixed(2), cx, cy - 6);
+    ctx.fillStyle = '#996018'; ctx.font = '600 12px ' + FONT;
+    ctx.fillText(metric<.01?metric.toFixed(4):metric.toFixed(2), cx, cy - 6);
     // 档位词（基于 ratio 相对活跃度）
-    ctx.fillStyle = '#1a56c4'; ctx.font = '600 11px ' + FONT;
-    ctx.fillText(this._tier(this.mode, r * 100), cx, cy + 11);
+    ctx.fillStyle = '#165b6b'; ctx.font = '600 11px ' + FONT;
+    ctx.fillText(this.mode==='light'?'输入':'全域均值', cx, cy + 11);
     // 说明走 DOM
     let s = '';
-    if (this.mode === 'energy') s = '平均炁浓度（放炁口/五行可见变化）';
-    else if (this.mode === 'speed') s = extra ? `平均风速 ${metric.toFixed(2)} · 最大 ${extra.maxSpd.toFixed(1)} · 涡量 ${extra.maxCurl.toFixed(1)}` : '平均风速';
+    if (this.mode === 'energy') s='圆弧表示近期相对活跃度';
+    else if (this.mode === 'speed') s = extra ? `峰值流速 ${extra.maxSpd.toFixed(1)} · 峰值涡量 ${extra.maxCurl.toFixed(1)}` : '平均风速';
     else s = '相对采光系数';
     this.sub.ringSub.textContent = s;
   }
 
-  _tier(mode, score) { for (const [n, hi] of TIER[mode]) if (score < hi) return n; return '充沛'; }
+
 
   // ===== 风向玫瑰：8 径向轴 + 雾线双环 + 沧浪楔指针（楔长=风速，表盘才成仪器）=====
   updateWind({ dir, spd }) {
@@ -237,7 +242,7 @@ export class DataPanel {
     ctx.fillStyle = '#4aa8ff'; ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, Math.PI * 2); ctx.fill();
   }
 
-  // ===== 八宅能量雷达 + 九宫飞星（纯函数，门向/流年变化时调一次；与八宅九星开关解耦）=====
+  // ===== 八宅方位雷达 + 九宫飞星（纯函数，门向/流年变化时调一次；与八宅九星开关解耦）=====
   updateFengshui({ doorFacing, year }) {
     const bz = bazhaiCompute(doorFacing);
     this._drawRadar(bz);
@@ -303,7 +308,7 @@ export class DataPanel {
       const colCss = `rgb(${star.col[0]},${star.col[1]},${star.col[2]})`;
       const bg = `rgba(${star.col[0]},${star.col[1]},${star.col[2]},${star.ji >= 0 ? 0.20 : 0.36})`;
       const cn = dir === '中' ? '中宫' : dir;
-      return `<div class="dp-cell" data-star="${stars[dir]}" data-dir="${dir}" style="border-left-color:${colCss};background:${bg}"><div class="dp-cn">${cn}</div><div class="dp-sn">${star.name}</div></div>`;
+      return `<button class="dp-cell" data-star="${stars[dir]}" data-dir="${dir}" style="border-left-color:${colCss};background:${bg}"><div class="dp-cn">${cn}</div><div class="dp-sn">${star.name}</div></button>`;
     }).join('');
     this.gridEl.querySelectorAll('.dp-cell').forEach(cell => {
       cell.onclick = () => {
@@ -336,7 +341,7 @@ export class DataPanel {
     if (this.mode === 'light') {
       const metric = sunAltitude(hour) * inten + lights;   // 采光系数 = 日光(时辰×强度) + 人工光(光源亮度和)
       this._drawRing(metric, metric / 3, null);   // 弧长 = metric/3（上界 ~3）
-      this.sub.ringSub.textContent = `相对采光系数 ${metric.toFixed(2)}${lights > 0 ? '（人工光 ' + lights.toFixed(2) + '）' : ''}`;
+      this.sub.ringSub.textContent = `相对输入 ${metric.toFixed(2)}${lights > 0 ? '（人工光 ' + lights.toFixed(2) + '）' : ''}`;
     }
   }
 

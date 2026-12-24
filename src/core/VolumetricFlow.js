@@ -4,12 +4,13 @@
 // 炁流：靛紫→翡翠→金 的能量山峦 | 风场：风口定向发射的流动粒子 | 采光：暗琥珀→暖金的光毯
 
 import * as THREE from 'three-next';
+import {clearPath} from './obstacles.js';
 
 const PARTICLE_COUNT = matchMedia('(pointer: coarse)').matches ? 2000 : 4000;  // 触屏减半：手机 GPU 填充率有限（2026-08-19 移动适配）
 const BREATH_SPEED = 1.8;      // 呼吸频率
 const BREATH_AMP = 0.06;       // 呼吸振幅（米）
 const DRIFT_SPEED = 0.3;       // 无风时微漂速度
-const WIND_FLOW = 0.5;         // 风场粒子漂移系数（速度场量级 ~25 时 ≈12格/秒，流畅不瞬移）
+const WIND_FLOW = 1.6; // 视觉倍率，不改变模拟场
 
 // 顶点着色器：per-particle 位置/大小/颜色/透明度（uFade=整云淡入淡出，模式切换用）
 const VERT = `
@@ -88,6 +89,18 @@ export class VolumetricFlow {
     this.points.frustumCulled = false;
     this.points.renderOrder = 2;
     scene.add(this.points);
+    // 风迹沿局部速度方向向后延伸，尾端透明，尖端随粒子移动。
+    const trails = new THREE.BufferGeometry();
+    this.tailPos = new THREE.BufferAttribute(new Float32Array(this.count*6),3).setUsage(THREE.DynamicDrawUsage);
+    this.tailColor = new THREE.BufferAttribute(new Float32Array(this.count*8),4).setUsage(THREE.DynamicDrawUsage);
+    trails.setAttribute('position',this.tailPos);
+    trails.setAttribute('color',this.tailColor);
+    trails.setDrawRange(0,0);
+    this.trails = new THREE.LineSegments(trails,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,depthWrite:false}));
+    this.trails.frustumCulled=false;
+    this.trails.visible=false;
+    this.trails.renderOrder=2;
+    scene.add(this.trails);
   }
 
   _initParticles() {
@@ -104,6 +117,8 @@ export class VolumetricFlow {
   setMode(m) {
     if (this.mode !== m && this.fadeTarget > 0) this.fadeDip = 0.85;   // energy↔light 色带互切：dip 一下遮住颜色硬跳
     this.mode = m;
+    this.trails.geometry.setDrawRange(0,0);
+    this.geo.setDrawRange(0,0);
   }
   setVisible(v) { this.fadeTarget = v ? 1 : 0; }   // 渐变显隐（tickFade 推进）
 
@@ -114,6 +129,8 @@ export class VolumetricFlow {
     const fade = this.fade * (1 - this.fadeDip);
     this.mat.uniforms.uFade.value = fade;
     this.points.visible = fade > 0.01;
+    this.trails.visible = this.points.visible && this.mode==='speed';
+    this.trails.material.opacity=fade;
   }
 
   /** 双线性插值采样（匹配 FluidSolver.sample）*/
@@ -152,18 +169,6 @@ export class VolumetricFlow {
     }
   }
 
-  /** 风场配色（浅色背景深色系）：深蓝 → 青 → 白黄 */
-  _colWind(t) {
-    const c = Math.min(1, t);
-    if (c < 0.5) {
-      const f = c / 0.5;
-      return [0.08 + f * 0.05, 0.18 + f * 0.45, 0.55 + f * 0.30];   // 深蓝 → 青
-    } else {
-      const f = (c - 0.5) / 0.5;
-      return [0.13 + f * 0.75, 0.63 + f * 0.25, 0.85 - f * 0.45];   // 青 → 亮黄白
-    }
-  }
-
   /** 采光配色（浅色背景深色系）：深琥珀 → 橙 → 金 */
   _colLight(t) {
     const c = Math.min(1, t);
@@ -175,7 +180,7 @@ export class VolumetricFlow {
     for (let t = 0; t < 20; t++) {
       const gx = 2 + Math.random() * (this.W - 4);
       const gy = 2 + Math.random() * (this.H - 4);
-      if (!solid[(gx | 0) + this.SW * (gy | 0)]) return [gx, gy];
+      if (!solid[Math.round(gx) + this.SW * Math.round(gy)]) return [gx, gy];
     }
     return [this.W / 2, this.H / 2];
   }
@@ -224,18 +229,21 @@ export class VolumetricFlow {
 
     // 风场：有风口时，粒子死亡优先从风口重生
     const hasWindSrcs = isSpeed && windSrcs && windSrcs.length;
+    const count=isSpeed?Math.floor(this.count*.31):this.count;
+    this.geo.setDrawRange(0,count);
+    let tails=0;
 
-    for (let i = 0; i < this.count; i++) {
+    for (let i = 0; i < count; i++) {
       let gx = this.gx[i];
       let gy = this.gy[i];
       this.life[i] += dt;
 
       // 边界/墙/寿终 → 重生
-      const ci = gx | 0, cj = gy | 0;
+      const ci = Math.round(gx), cj = Math.round(gy);
       const dead = this.life[i] > this.maxLife[i];
       const blocked = ci < 1 || cj < 1 || ci > this.W || cj > this.H || solid[ci + this.SW * cj];
       if (dead || blocked) {
-        if (hasWindSrcs && Math.random() < 0.7) {
+        if (hasWindSrcs && Math.random() < 0.18) {
           // 从随机风口的前方锥形区域重生（风口喷涌方向可见）
           const s = windSrcs[(Math.random() * windSrcs.length) | 0];
           const rad = ((s.bearing !== undefined) ? s.bearing : 180) * Math.PI / 180;
@@ -245,7 +253,7 @@ export class VolumetricFlow {
           gx = s.i + fdx * dist - fdz * lat;
           gy = s.j + fdz * dist + fdx * lat;
           if (gx < 1 || gy < 1 || gx > this.W || gy > this.H ||
-              solid[(gx | 0) + this.SW * (gy | 0)]) {
+              !clearPath(solid,this.SW,s.i,s.j,gx,gy)) {
             [gx, gy] = this._randomFreePos(solid);
           }
         } else {
@@ -255,7 +263,8 @@ export class VolumetricFlow {
         this.maxLife[i] = isSpeed ? 2.5 + Math.random() * 3 : 4 + Math.random() * 5;
       }
 
-      const c = Math.max(0, Math.min(this.SW * (this.H + 1) + this.W, (gx | 0) + this.SW * (gy | 0)));
+      const c = Math.max(0, Math.min(this.SW * (this.H + 1) + this.W, Math.round(gx) + this.SW * Math.round(gy)));
+      const startX=gx, startY=gy;
       const d = dye ? dye[c] : 0;
       const ux = u ? u[c] : 0, uy = v ? v[c] : 0;
       const speed = Math.sqrt(ux * ux + uy * uy);
@@ -273,7 +282,7 @@ export class VolumetricFlow {
 
         [r, g, b] = this._colQi(t);
         sz = 0.15 + t * 1.0;
-        al = 0.20 + t * 0.70;
+        al = Math.min(1,t*10)*(.18+t*.72);
 
         if (speed > 0.05) {
           gx += ux * dt * 0.15;
@@ -285,16 +294,26 @@ export class VolumetricFlow {
         }
 
       } else if (isSpeed) {
-        // 风场：粒子高速随风漂移，颜色=风速，高度微起伏
         gx += ux * dt * WIND_FLOW;
         gy += uy * dt * WIND_FLOW;
-        [wx, wz] = this._toWorld(gx, gy);
-        wy = 0.22 + Math.sin(this.seed[i] + time * 3.0) * 0.10;
-
-        const t = Math.min(1, speed / 12.0);   // 风速归一化上限提高(6→12)：高速粒子不全黄白
-        [r, g, b] = this._colWind(t);
-        sz = 0.14 + t * 0.55;
-        al = 0.20 + t * 0.75;
+        [wx,wz]=this._toWorld(gx,gy);
+        wy=.18+.04*Math.sin(this.seed[i]);
+        const t=Math.min(1,speed/4);
+        [r,g,b]=[.02,.24,.34];
+        sz=.18+t*.09;
+        al=Math.min(.8,speed*1.8)*Math.min(1,this.life[i]*4,(this.maxLife[i]-this.life[i])*3);
+        if(speed>.07 && gx>=1 && gy>=1 && gx<=this.W && gy<=this.H && clearPath(solid,this.SW,startX,startY,gx,gy)){
+          const length=Math.min(.58,2.35/speed);
+          const tx=gx-ux*length,ty=gy-uy*length;
+          if(tx>=1&&tx<=this.W&&ty>=1&&ty<=this.H&&clearPath(solid,this.SW,gx,gy,tx,ty)){
+            const [x,z]=this._toWorld(tx,ty);
+            this.tailPos.setXYZ(tails,x,wy,z);
+            this.tailColor.setXYZW(tails,.02,.19,.25,0);
+            this.tailPos.setXYZ(tails+1,wx,wy,wz);
+            this.tailColor.setXYZW(tails+1,.005,.09,.12,al);
+            tails+=2;
+          }
+        }
 
       } else {
         // 采光：粒子锁网格，高度=光照强度（EMA 归一化），缓慢呼吸
@@ -306,9 +325,14 @@ export class VolumetricFlow {
 
         [r, g, b] = this._colLight(t);
         sz = 0.12 + t * 1.2;
-        al = 0.08 + t * 0.85;
+        al = Math.min(1,t*10)*(.08+t*.85);
       }
 
+      if(!isLight && (gx<1||gy<1||gx>this.W||gy>this.H||!clearPath(solid,this.SW,startX,startY,gx,gy))){
+        this.life[i]=this.maxLife[i]+1;
+        alp[i]=0;
+        continue;
+      }
       this.gx[i] = gx;
       this.gy[i] = gy;
 
@@ -323,6 +347,8 @@ export class VolumetricFlow {
       siz[i] = sz;
     }
 
+    this.trails.geometry.setDrawRange(0,tails);
+    if(tails){this.tailPos.needsUpdate=true;this.tailColor.needsUpdate=true;}
     posAttr.needsUpdate = true;
     colAttr.needsUpdate = true;
     alpAttr.needsUpdate = true;
@@ -332,5 +358,6 @@ export class VolumetricFlow {
   dispose() {
     this.geo.dispose();
     this.mat.dispose();
+    this.trails.geometry.dispose(); this.trails.material.dispose();
   }
 }
