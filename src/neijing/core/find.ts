@@ -7,6 +7,18 @@ import { POPULAR, RECIPES, RECIPE_SOURCE, type Recipe } from './recipes';
 import { describePoint, pointCodes } from '../pointInfo';
 import type { Point, Vec3 } from '../types';
 
+// 搜索结果按穴位去重，左右配对的默认列左侧，详情中可以切换另一侧。
+export function searchPoints(points: readonly Point[], input: string) {
+  const normalize = (value: string) => value.toLowerCase().replace(/[\s-]/g, '');
+  const key = normalize(input);
+  if (!key) return [];
+  const matches = points.filter(p => p.side !== 'R' && (
+    p.name_zh.includes(key) || normalize(p.code).startsWith(key) || normalize(p.name_pinyin).startsWith(key)
+  ));
+  const exact = (p: Point) => p.name_zh === key || normalize(p.code) === key || normalize(p.name_pinyin) === key;
+  return matches.sort((a,b) => Number(exact(b)) - Number(exact(a))).slice(0, 6);
+}
+
 export interface Group {
   q: string;
   title: string;

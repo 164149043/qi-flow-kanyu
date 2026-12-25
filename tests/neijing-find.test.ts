@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, test, expect } from 'vitest';
-import { AROUND_MAX, CURE_MAX, groupOf, matchCure, nearPoints, searchRecipes } from '../src/neijing/core/find';
+import { AROUND_MAX, CURE_MAX, groupOf, matchCure, nearPoints, searchPoints, searchRecipes } from '../src/neijing/core/find';
 import { POPULAR, RECIPES, RECIPE_SOURCE, type Recipe } from '../src/neijing/core/recipes';
 import { loadPointInfo } from '../src/neijing/pointInfo';
 import type { Point } from '../src/neijing/types';
@@ -14,6 +14,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const data = path.join(root, 'src/neijing/assets/data');
 const points: Point[] = JSON.parse(fs.readFileSync(path.join(data, 'points.json'), 'utf8')).points;
 const codes = new Set(points.map((p) => p.code));
+
+describe('移动端查穴', () => {
+  test.each(['足三里', 'zu san li', 'ZuSanLi', 'ST-36', 'st 36'])('%s 定位至足三里', query => {
+    expect(searchPoints(points, query).map(p => p.id)).toEqual(['ST36_L']);
+  });
+  test('中线、精确编号优先和空输入', () => {
+    expect(searchPoints(points, 'CV12')[0].id).toBe('CV12_M');
+    expect(searchPoints(points, 'ST3')[0].id).toBe('ST3_L');
+    expect(searchPoints(points, ' - ')).toEqual([]);
+  });
+});
 
 beforeAll(async () => {
   await loadPointInfo(async () => JSON.parse(fs.readFileSync(path.join(data, 'points-info.json'), 'utf8')));
