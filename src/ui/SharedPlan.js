@@ -67,7 +67,8 @@ export function installSharedPlan({ parent, grid, load, restore, reference, onDr
     <canvas width="720" height="416"></canvas>
     <div class="shared-stats"></div><p class="shared-note"></p>
     <p>以 20 厘米网格生成模拟副本。默认门开、窗关，门扇开向为推定。可辨别入户门内外时，门外预设一个可移动、可删除的炁口。家具阻力按平面轮廓估算，可单独关闭。载入后可返回上一布置，长期保留请先导出方案。</p>
-    <footer><a target="_blank" rel="noopener" href="kanyu.html">去堪舆编辑 ↗</a><button>载入并模拟</button></footer>`;
+    <small>前往堪舆将离开当前模拟，未保存的布置可能丢失。</small>
+    <footer><a href="kanyu.html">去堪舆编辑 →</a><button>载入并模拟</button></footer>`;
   document.body.append(dialog);
   const select = dialog.querySelector('select'),
     canvas = dialog.querySelector('canvas');

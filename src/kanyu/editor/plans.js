@@ -8,7 +8,7 @@ import { oppositeMountain, xuankongPan } from '../core/index.js';
 import { comprehensiveScore } from '../core/fengshui/scoring.js';
 
 export const layerSize = 640;
-export { planKey, defaultNames, listPlans, uniqueName, newId, imageOf, releaseImage } from '../../plan/storage.js';
+export { planKey, saveIfCurrent, defaultNames, listPlans, uniqueName, newId, imageOf, releaseImage } from '../../plan/storage.js';
 const rect = (type, x, y, w, h) => ({ type, x: x + w / 2, y: y + h / 2, w, h });
 const door = (type, x, y, angle = 0) => ({ type, x, y, angle });
 function adjusted() {

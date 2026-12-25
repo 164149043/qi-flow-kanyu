@@ -1,3 +1,4 @@
+import { updateFloor } from '../plan/floors.js';
 import { homeLink } from '../ui/HomeLink.js';
 import { doorSwingSide } from '../plan/schema.js';
 // 堪舆工作台。户型使用固定逻辑坐标，视口缩放与盘面校准分离。
@@ -31,7 +32,7 @@ import { beginEdit, setLength, binding, fitOpening, overlapsOpening, paintDimens
 import {
   layerSize,
   analyzeState,
-  planKey,
+  planKey, saveIfCurrent,
   newId,
   uniqueName,
   imageOf,
@@ -44,7 +45,7 @@ import { furniture, isItem, normalize } from './editor/furniture.js';
 import { itemProperties, itemList } from './editor/furniture-panel.js';
 import { checkLayout } from './editor/layout.js';
 import { drawFinding, renderLayout } from './editor/layout-panel.js';
-import { openingSpan, isOpening, sample, title, pick, bounds } from './editor/model.js';
+import { freeEnds, openingSpan, isOpening, sample, title, pick, bounds } from './editor/model.js';
 import { areaOf, order } from './editor/geometry.js';
 import { paintPlan, paintRing, paintCoverage, sectorColors } from './editor/paint.js';
 import { posToGong } from './core/fengshui/geju.js';
@@ -87,6 +88,7 @@ const tools = {
   select: ['选择', 'M5 3l15 10-7 1-3 7z'],
   pan: ['平移', 'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4'],
   room: ['房间', 'M3 3h18v18H3zM3 12h10v9M13 3v4'],
+  divider: ['分区线', 'M3 21l4-4m3-3 4-4m3-3 4-4'],
   wall: ['墙体', 'M3 16L16 3l5 5L8 21zM7 12l5 5M12 7l5 5'],
   entry: ['入户门', 'M5 21V3h14v18M2 21h20M11 12h10m-4-4 4 4-4 4'],
   door: ['内门', 'M3 21V3a18 18 0 0 1 18 18H3'],
@@ -108,7 +110,7 @@ wrap.innerHTML = `
 <h3>户型方案</h3>
 <button id="newPlan">＋　新建 / 户型模板</button>
 <div class="pair planButtons"><button id="copyPlan">复制方案</button><button id="comparePlan">方案对比</button></div>
-<button id="simulatePlan">在炁流中模拟　↗</button>
+<button id="simulatePlan">在炁流中模拟 →</button>
 <div class="planActions"><button id="renamePlan">重命名</button><button id="deletePlan">删除方案</button></div>
 <label class="upload">↑　上传户型底图<input id="floorInput" hidden type="file" accept="image/*"></label>
 <div id="imageTools" hidden>底图透明度<input type="range" id="opacity" min="0" max="1" step=".05" value=".75"><button id="removeImage">移除底图</button></div>
@@ -122,6 +124,7 @@ ${Object.entries(tools)
   )
   .join('')}
 </div>
+<p id="wallCheck" hidden></p>
 <button id="sharedWalls">转换为共用墙</button>
 <p id="wallGuide">合并矩形房间的重合边，之后可用橡皮沿墙拖出开口。</p>
 <h3 class="furnitureTitle">家具摆放</h3>
@@ -262,6 +265,7 @@ let finding = null;
 stage.addOverlay('形势定位', (ctx) => {
   if (mode === 'report' && finding) drawFinding(ctx, finding, stage, ed.center);
 });
+let looseEnds = [];
 let activeId = 'demo',
   meta = {};
 const isDemo = () => activeId === 'demo';
@@ -282,6 +286,17 @@ stage.addLayer(
         ? () => paintCoverage(ctx, ed.selected, ed.center, stage.rotation, stage.plateScale * innerR)
         : null,
     );
+    if (mode === 'edit') {
+      ctx.save();
+      ctx.strokeStyle = '#cf7023';
+      ctx.lineWidth = 2/stage.scale;
+      for (const p of looseEnds) {
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,6/stage.scale,0,Math.PI*2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (mode === 'edit' && ed.erasePreview) {
       const p = ed.erasePreview;
       ctx.save();
@@ -907,9 +922,34 @@ function renderJiuxingGrid(selGong) {
   });
 }
 
-function saveKanyuState() {
-  if (!ready) return;
-  const state = {
+let savedSnapshot, building;
+const conflict = document.createElement('dialog');
+conflict.id = 'saveConflict';
+conflict.setAttribute('aria-labelledby','conflictTitle');
+conflict.innerHTML = `<h3 id="conflictTitle">图纸已在其他页面更新或删除</h3>
+<p>已暂停保存，避免覆盖其他页面的修改。载入最新数据会放弃本页未保存的修改。若要保留本页，请另存副本。</p>
+<button id="loadLatest">载入最新数据</button> <button id="keepCopy">另存副本</button>`;
+document.body.append(conflict);
+conflict.oncancel = e => e.preventDefault();
+$('loadLatest').onclick = () => {
+  conflict.close();
+  openPlan(activeId);
+};
+$('keepCopy').onclick = () => {
+  if (createPlan(uniqueName(planList(),meta.name+' · 冲突副本'), {...currentState(),source:activeId})) conflict.close();
+};
+function showConflict() {
+  $('status').textContent = '版本冲突 · 暂停保存';
+  if ($('planDialog').open) $('planDialog').close();
+  if (!conflict.open) conflict.showModal();
+  return false;
+}
+window.addEventListener('storage', e => {
+  if (ready && (e.key === planKey(activeId) || e.key === null) && localStorage.getItem(planKey(activeId)) !== savedSnapshot)
+    $('status').textContent = '其他页面已更新';
+});
+function currentState() {
+  return {
     version: 4,
     ...meta,
     unitsPerMeter,
@@ -929,8 +969,14 @@ function saveKanyuState() {
     full: $('full').checked,
     opacity: $('opacity').value,
   };
+}
+function saveKanyuState() {
+  if (!ready) return;
   try {
-    localStorage.setItem(planKey(activeId), JSON.stringify(state));
+    const state = updateFloor(building, currentState());
+    const next = saveIfCurrent(localStorage, activeId, savedSnapshot, state);
+    if (next === null) return showConflict();
+    savedSnapshot = next;
     localStorage.setItem('kanyu:active', JSON.stringify(activeId));
     $('status').textContent = isDemo() ? '示例独立保存' : '已保存到本机';
     return true;
@@ -950,6 +996,13 @@ function read(key) {
 function openPlan(id, reset = false) {
   ready = false;
   const entry = refreshPlans(id);
+  savedSnapshot = entry.snapshot;
+  building = reset ? undefined : entry.building;
+  if (new URL(location.href).searchParams.has('plan')) {
+    const url = new URL(location.href);
+    url.searchParams.set('plan', activeId);
+    history.replaceState(null,'',url);
+  }
   const state = reset ? {} : entry.state || {};
   meta = { name: entry.name, source: state.source, imageKey: imageOf(activeId, state) };
   unitsPerMeter = state.unitsPerMeter || null;
@@ -975,8 +1028,15 @@ function openPlan(id, reset = false) {
     i.dispatchEvent(new Event('change'));
   });
   setTaijiMode(state.taijiMode || '后天');
-  ready = true;
   setMode(state.mode || (objects.length ? 'report' : 'edit'));
+  ready = true;
+  if (reset || entry.snapshot === null) saveKanyuState();
+  else {
+    try {
+      localStorage.setItem('kanyu:active',JSON.stringify(activeId));
+      $('status').textContent = isDemo() ? '示例独立保存' : '已保存到本机';
+    } catch { $('status').textContent = '本机存储不可用'; }
+  }
   if (!isDemo() && !reset) {
     const src = read(meta.imageKey);
     if (src) loadImage(src);
@@ -1003,6 +1063,7 @@ function setTool(name) {
               select: '点选或拖动对象',
               room: '拖出矩形定义房间',
               mark: '点击标注房间中心',
+              divider: '沿墙内画虚线，围合后指定用途 · 不阻挡炁流',
               wall: '拖动画墙，或逐点连画 · Esc 结束',
               entry: '点击外墙放置唯一入户门',
               door: '点击墙体放置门',
@@ -1053,7 +1114,8 @@ function properties() {
     ${o.type === 'door' || o.type === 'entry' ? '<div class="pair"><button id="swing">反向开启</button><button id="flip">换铰链侧</button></div><p>圆点标出铰链，虚线弧表示开启范围。开向不影响宅向。</p>' : ''}
     ${bound ? '<button id="detach">解除绑定</button>' : ''}
     ${o.angle != null && !bound ? '<button id="turn">旋转 90°</button>' : ''}
-    ${o.type === 'wall' ? '<label>墙厚<input id="thickness" type="number" min="1" max="24" value="' + (o.thickness || 5) + '"></label>' : ''}
+    ${o.type === 'wall' ? '<button id="switchBoundary">' + (o.virtual ? '转为实体墙' : '拆墙并保留分区') + '</button>' : ''}
+    ${o.type === 'wall' && !o.virtual ? '<label>墙厚<input id="thickness" type="number" min="1" max="24" value="' + (o.thickness || 5) + '"></label>' : ''}
     <button id="remove">${o.rings ? '清除用途' : '删除对象'}</button>`
       : '<p>点选房间、墙或门窗后可修改属性。</p>');
   if (o?.w || o?.type === 'wall') {
@@ -1080,6 +1142,7 @@ function properties() {
   }
   if (!o) return;
   $('remove').onclick = ed.remove;
+  if ($('switchBoundary')) $('switchBoundary').onclick = ed.toggleDivider;
   if ($('spanInput'))
     $('spanInput').onchange = (e) => {
       const span = +e.target.value * (unitsPerMeter || 1);
@@ -1268,6 +1331,9 @@ function report() {
 }
 let lastSelection = null;
 function rerender() {
+  looseEnds = mode === 'edit' ? freeEnds(ed.objects) : [];
+  $('wallCheck').hidden = !looseEnds.length;
+  $('wallCheck').textContent = '橙圈标出 ' + looseEnds.length + ' 个未连接墙端。若为开放隔墙，可忽略。';
   $('sharedWalls').hidden = !ed.objects.some(o => o.w);
   $('wallGuide').hidden = $('sharedWalls').hidden;
   const deg = +$('doorSlider').value,
@@ -1301,7 +1367,7 @@ function rerender() {
 
   $('doorInfo').textContent = deg + '° · ' + data.xuankong.zuoshan + '山' + data.xuankong.chaoxiang + '向';
   $('stats').textContent =
-    rooms.length + ' 个房间　·　' + data.bazhai.zuoGua + '宅　·　' + $('doorInfo').textContent;
+    rooms.length + (ed.objects.some(o=>o.virtual) ? ' 个功能区　·　' : ' 个房间　·　') + data.bazhai.zuoGua + '宅　·　' + $('doorInfo').textContent;
   stage.render();
   renderInfoPanel();
   renderDescPanels();
@@ -1344,13 +1410,14 @@ function refreshPlans(id) {
 }
 function requireSave() {
   if (saveKanyuState()) return true;
+  if (conflict.open) return false;
   alert('未能保存当前方案，请检查本机存储空间。图纸仍在当前页面。');
   return false;
 }
 function createPlan(name, source) {
   const id = newId();
   try {
-    localStorage.setItem(planKey(id), JSON.stringify({ ...source, name, mode: 'edit' }));
+    localStorage.setItem(planKey(id), JSON.stringify({...updateFloor(source?.source === activeId ? building : null, source || {}), name, mode: 'edit' }));
   } catch {
     alert('存储空间不足，未创建方案。原方案仍保留。');
     return false;
@@ -1420,13 +1487,13 @@ $('plan').onchange = (e) => {
   else $('plan').value = activeId;
 };
 $('restore').onclick = () => {
-  if (confirm('恢复示例的初始布局？')) openPlan('demo', true);
+  if (confirm('恢复示例的初始布局？') && requireSave()) openPlan('demo', true);
 };
 $('simulatePlan').onclick = () => {
   if (!requireSave()) return;
   const target=new URL('qiliu.html',location.href);
   target.searchParams.set('kanyu',activeId);
-  window.open(target.href,'_blank','noopener');
+  location.assign(target.href);
 };
 installPlans({
   plans: planList,
@@ -1447,6 +1514,7 @@ installPlans({
     if (id === 'mine' || id === 'demo') return;
     const key = meta.imageKey,
       source = meta.source;
+    if (id !== activeId || localStorage.getItem(planKey(id)) !== savedSnapshot) return showConflict();
     localStorage.removeItem(planKey(id));
     releaseImage(localStorage, key);
     openPlan(source || 'demo');
@@ -1457,7 +1525,12 @@ $('sharedWalls').onclick = () => {
   if (!confirm('将当前图纸的所有矩形房间转为墙线，合并重合边。转换后请拖动墙体调整房间，分割或合并的空间需重新指定用途。可撤销。')) return;
   if (ed.convertRooms()) setTool('erase');
 };
-document.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
+  if (b.dataset.tool === 'divider' && ed.objects.some(o=>o.w)) {
+    if (!confirm('绘制分区线需要先将矩形房间转换为共用墙。转换后可拖动墙体调整房间，操作可撤销。') || !ed.convertRooms()) return;
+  }
+  setTool(b.dataset.tool);
+});
 $('type').value = 'living';
 $('type').onchange = () => {
   if (ed.tool !== 'mark') setTool('room');
@@ -1482,7 +1555,7 @@ $('yearInput').onchange = (e) => {
 };
 togWrap.onchange = saveKanyuState;
 window.addEventListener('keydown', (e) => {
-  if ($('planDialog').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (conflict.open || $('planDialog').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'Escape') {
     stage.onDraw.cancel();
     if (finding) {

@@ -146,6 +146,7 @@ export function installPlans({ plans, current, create, rename, remove, save }) {
     if (save()) naming('重命名', current().name);
   };
   $('deletePlan').onclick = () => {
+    if (!save()) return;
     const p = current();
     if (confirm('删除方案「' + p.name + '」？此操作无法撤销，其他方案将保留。')) remove(p.id);
   };
