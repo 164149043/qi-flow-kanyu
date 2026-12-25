@@ -35,7 +35,18 @@ export class MeridianLines {
       geo.setPositions(raw);
       const base = new THREE.Color(m.color);
       const mat = new LineMaterial({ color: base.clone(), linewidth: this.width, worldUnits: false });
-      // 不用覆盖锯齿：相邻线段的圆头重叠处会留下亮缝
+      // 单采样目标不能依赖硬件覆盖率。在线宽外多留一个物理像素，
+      // 按到圆头线段的距离混合边缘，不改动经线的中心、深度和拾取。
+      mat.transparent = true;
+      mat.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+          #include <color_fragment>
+          vec2 edge = vec2(vUv.x, max(abs(vUv.y) - 1.0, 0.0));
+          alpha *= smoothstep(0.0, 1.0, (1.0 - length(edge)) * linewidth * 0.5);
+          if (alpha < 0.015) discard;
+        `);
+      };
+      mat.customProgramCacheKey = () => 'neijing-meridian-edge';
       mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -6;
       const line = new LineSegments2(geo, mat);
       line.renderOrder = 2;
@@ -54,7 +65,7 @@ export class MeridianLines {
   setWidth(px: number) { this.width = px; for (const it of this.items.values()) this.applyWidth(it); }
   private applyWidth(it: Item) {
     const k = it.state === 2 ? 1.8 : it.state === 0.5 ? 0.8 : 1;
-    it.mat.linewidth = this.width * k * this.dpr;
+    it.mat.linewidth = this.width * k * this.dpr + 1;
   }
   /**
    * 设一条经的状态：0 隐藏，0.5 变暗，1 正常，2 强调。

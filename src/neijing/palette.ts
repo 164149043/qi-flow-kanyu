@@ -8,15 +8,15 @@ import { belongsTo, ZANGFU } from './core/tables';
 export const WX_COLOR: Record<Wx, string> = { 木: '#6abf4b', 火: '#ff5530', 土: '#c8a060', 金: '#c8d0e0', 水: '#4aa8ff' };
 
 /** 底色。舞台是一圈径向渐变：中心一块青灰，往外收进近黑的蓝灰（照 anatomy-studio 的舞台） */
-export const BG = { center: '#243236', edge: '#0c1317' };
+export const BG = { center: '#234045', edge: '#081419' };
 export const INK = '#ebeeeb';
 export const INK_DIM = '#93a1a3';
 export const INK_FAINT = '#5e7276';
 export const OUTLINE = '#06090b';
 /** 被压暗的结构混向的颜色 */
 export const DIM = '#141d21';
-export const SKIN_COLOR = '#d9a887';
-export const GARMENT_COLOR = '#a9a39b';
+export const SKIN_COLOR = '#b4ccbc';
+export const GARMENT_COLOR = '#426367';
 
 /** 把结构名规范化：去掉星号、括号和引号，去掉末尾的侧别和分段后缀（.l .r .o1l 之类），压空格，转小写 */
 export function cleanName(n: string): string {
@@ -35,7 +35,7 @@ const specificity = (m: string) => (/-\d/.test(m) ? 1 : SURFACE.has(m) ? 0.5 : 2
 
 /** 颜色底子是 Z-Anatomy 的默认配色；深灰底上太暗的几样（肝、肾、韧带）提亮了一点 */
 const MAT_COLOR: Record<string, string> = {
-  Bone: '#e7c397', Cartilage: '#c9dcdd', Suture: '#dccfb0', Teeth: '#e2ccc6', 'Teeth-roots': '#d4cdb7',
+  Bone: '#ecdfc6', Cartilage: '#c9dcdd', Suture: '#dccfb0', Teeth: '#e2ccc6', 'Teeth-roots': '#d4cdb7',
   Ligament: '#bfd0d2', Tendon: '#e8d2b4', Fascia: '#a9c4cc', Bursa: '#5aa9b8', 'Articular capsule': '#b3a3d6',
   Artery: '#e0605c', Vein: '#7b78e0', 'Pulmonary artery': '#a783e5', 'Pulmonary vein': '#e58597',
   Nerve: '#f2e58a', Brain: '#e7907a', 'Brain-Inner': '#f3cbb1', Cerebellum: '#9f7154', 'White matter': '#bebebe',
@@ -47,25 +47,25 @@ const MAT_COLOR: Record<string, string> = {
 };
 /** 按材质名匹配的：分了组的材质，以及 Z-Anatomy 按屈伸旋转给肌肉上的功能色 */
 const MAT_RULE: [RegExp, string][] = [
-  [/^Bone-\d/, '#e7c397'], [/^Suture-\d/, '#dccfb0'], [/^Lung-\d/, '#e7a39d'], [/^Bronchi/, '#98dfe7'],
-  [/^Lymph-\d/, '#7fae86'], [/^Nerve-\d/, '#f2e58a'], [/^Organ-\d/, '#7d3a3a'], [/^Skin/, '#d9a887'],
+  [/^Bone-\d/, '#ecdfc6'], [/^Suture-\d/, '#dccfb0'], [/^Lung-\d/, '#e7a39d'], [/^Bronchi/, '#98dfe7'],
+  [/^Lymph-\d/, '#7fae86'], [/^Nerve-\d/, '#f2e58a'], [/^Organ-\d/, '#7d3a3a'], [/^Skin/, '#c6c4ad'],
   [/^(Origin-|End-)?(Abductor|Adductor|Flexion|Extension|External rotation|Internal rotator|Internal rotation|Levator|Depressor|Biarticular|Masticator|Ingestion|Orbicularis|Superficial)/, '#b25b4b'],
   [/Trapezius/, '#b25b4b'],
 ];
 /** 按结构名匹配的：器官层的脏腑在这里定色，别的层没查到材质时也用它兜底 */
 const NAME_RULE: [RegExp, string][] = [
-  [/segment of liver|^liver$/i, '#95512c'],
+  [/segment of liver|^liver$/i, '#984c39'],
   [/gallbladder|bile duct/i, '#6d984e'],
-  [/atrium|ventricle|valve|leaflet|papillary/i, '#cd3824'],
-  [/lobe of (left|right) lung/i, '#e7a39d'],
+  [/atrium|ventricle|valve|leaflet|papillary/i, '#c73329'],
+  [/lobe of (left|right) lung/i, '#d89998'],
   [/bronch/i, '#98dfe7'], [/trachea/i, '#b9d8de'],
   [/oesophagus|esophagus/i, '#d8a08c'],
-  [/stomach/i, '#e7a08a'],
+  [/stomach/i, '#e9ad78'],
   [/spleen/i, '#7a4a5a'],
   [/pancrea/i, '#e7b07a'],
-  [/duodenum|jejunum|ileum/i, '#d8958a'],
-  [/colon|appendix|caecum|cecum|rectum|taenia/i, '#e78c8c'],
-  [/kidney|renal/i, '#8a4a3a'],
+  [/duodenum|jejunum|ileum/i, '#d48b70'],
+  [/colon|appendix|caecum|cecum|rectum|taenia/i, '#c67d88'],
+  [/kidney|renal/i, '#894056'],
   [/ureter/i, '#c9b98a'], [/urinary bladder/i, '#9a7a5a'], [/urethra/i, '#c9b98a'],
   [/suprarenal|adrenal/i, '#d9a441'],
   [/thymus/i, '#b58a9a'],
@@ -81,7 +81,7 @@ const NAME_RULE: [RegExp, string][] = [
   [/prostate|seminal|testis|epididymis|penis|ductus|ejaculatory/i, '#c98f86'],
 ];
 const LAYER_FALLBACK: Record<LayerId, string> = {
-  skin: SKIN_COLOR, muscle: '#b25b4b', bone: '#e7c397', ligament: '#bfd0d2', organ: '#b08070', vessel: '#c06060', nerve: '#f2e58a',
+  skin: SKIN_COLOR, muscle: '#b25b4b', bone: '#ecdfc6', ligament: '#bfd0d2', organ: '#b08070', vessel: '#c06060', nerve: '#f2e58a',
 };
 
 function ruleColor(rules: [RegExp, string][], s: string): string | null {

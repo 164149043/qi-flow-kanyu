@@ -1,5 +1,5 @@
 // 七层人体：按层加载，每个结构一条记录。移植自 Acu361 的 viewer/body.ts。
-// 皮肤和骨盆处的遮挡件属于叠加层（半透明，画在结构后面）；其余六层的结构都进结构组，由 Studio 画三遍。
+// 皮肤和骨盆处的遮挡件属于叠加层（半透明，画在结构后面）；其余六层的结构都进结构组，由 Studio 画两遍。
 import * as THREE from 'three-next';
 import { GLTFLoader } from 'three-next/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-next/examples/jsm/libs/meshopt_decoder.module.js';
@@ -8,6 +8,7 @@ import type { BodyIndex } from '../types';
 import { HIDDEN_STRUCTURES as HIDDEN, LAYER_IDS, ORGAN_ALLIES, type LayerId } from '../core/tables';
 import { isRef, type StructRef } from '../core/solo';
 import { structureColor, zangfuOfStructure } from '../palette';
+import { closeEyelids, smoothSkinNormals } from './Skin';
 import type { Studio } from './Studio';
 
 /** 遮挡件罩住的那块皮肤，世界坐标范围 */
@@ -84,7 +85,7 @@ export class Body {
   readonly byLayer: Record<LayerId, Structure[]> = { skin: [], muscle: [], bone: [], ligament: [], organ: [], vessel: [], nerve: [] };
   readonly wanted: Record<LayerId, boolean>;
   garment: THREE.Object3D | null = null;
-  private skinMesh: THREE.Mesh | null = null;
+  skinMesh: THREE.Mesh | null = null;
   private skinPrepass: THREE.Mesh | null = null;
   private skinV: Float32Array | null = null;
   private skinN: Float32Array | null = null;
@@ -134,11 +135,21 @@ export class Body {
     L.state = 'loading'; this.onProgress(id, 0, 'loading');
     L.promise = (async () => {
       try {
-        const buf = await fetchBuffer(`body/${id}.glb`, (f) => { L.progress = f; this.onProgress(id, f, 'loading'); });
-        const gltf = await gltfLoader().parseAsync(buf, '');
+        // 皮肤和遮挡件一起就绪再挂到场景，失败重试时不留下半套模型。
+        const read = async (path: string, progress?: (f: number) => void) => {
+          const buf = await fetchBuffer(path, progress);
+          return gltfLoader().parseAsync(buf, '');
+        };
+        const [gltf, garment] = await Promise.all([
+          read(`body/${id}.glb`, f => {
+            if (L.state !== 'loading') return;
+            L.progress = f; this.onProgress(id, f, 'loading');
+          }),
+          id === 'skin' ? read('body/garment.glb') : undefined,
+        ]);
         gltf.scene.updateMatrixWorld(true);
         const root = gltf.scene;
-        if (id === 'skin') this.takeSkin(root);
+        if (garment) { this.attachGarment(garment.scene); this.takeSkin(root); }
         const n0 = this.structures.length;
         root.traverse((o) => {
           const own = owner(o);
@@ -152,7 +163,7 @@ export class Body {
           const s: Structure = {
             index: n0 + this.byLayer[id].length,
             layer: id, name, group: (own?.userData.group_en as string | undefined) ?? '', mesh: m,
-            mat: this.studio.createStructMaterial(),
+            mat: this.studio.createStructMaterial(id === 'organ' ? 1 : id === 'muscle' ? 0.48 : id === 'vessel' ? 0.72 : 0),
             color: new THREE.Color(structureColor(id, name)), show: new THREE.Color(), glow: new THREE.Color('#ffffff'), glowK: 0, dim: 0,
             zangfu: null, ally: false, extra: false, part: false, whole: false,
             center: box.getCenter(new THREE.Vector3()), radius: Math.max(1, size.length() * 0.5), size, pivot: own ?? m,
@@ -174,7 +185,7 @@ export class Body {
         });
         L.group.add(root);
         L.state = 'ready'; this.onProgress(id, 1, 'ready');
-        if (id === 'skin') await this.loadGarment();
+
         // 脏腑到了就在后台换上高精度版，不等它：换不上也还在用减面版
         if (id === 'organ') void this.loadHi().catch((e: unknown) => console.error('脏腑的高精度版没换上，还在用减面版', e));
         // 肌肉到了就按现在的不透明度画
@@ -204,7 +215,8 @@ export class Body {
       if (N) { n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); NN.set([n.x, n.y, n.z], i * 3); }
       inside[i] = +(v.x > COVERED.x[0] && v.x < COVERED.x[1] && v.y > COVERED.y[0] && v.y < COVERED.y[1] && v.z > COVERED.z[0] && v.z < COVERED.z[1]);
     }
-    this.skinV = V; this.skinN = NN;
+    let surface: { positions: Float32Array; normals: Float32Array } = { positions: V, normals: NN };
+    let shading: Float32Array = NN;
     const idx = g.getIndex();
     if (idx) {
       const keep: number[] = [];
@@ -212,10 +224,15 @@ export class Body {
         const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2);
         if (!inside[a] && !inside[b] && !inside[c]) keep.push(a, b, c);
       }
+      if (N) {
+        surface = closeEyelids(V, NN, keep);
+        shading = smoothSkinNormals(surface.positions, surface.normals, keep);
+      }
       g.setIndex(keep);
     }
-    g.setAttribute('position', new THREE.BufferAttribute(V, 3));
-    if (N) g.setAttribute('normal', new THREE.BufferAttribute(NN, 3));
+    this.skinV = surface.positions; this.skinN = surface.normals;
+    g.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3));
+    if (N) g.setAttribute('normal', new THREE.BufferAttribute(shading, 3));
     g.computeBoundingBox(); g.computeBoundingSphere();
     mesh.position.set(0, 0, 0); mesh.rotation.set(0, 0, 0); mesh.scale.set(1, 1, 1);
     mesh.material = this.studio.skinMat; mesh.renderOrder = 1;
@@ -229,12 +246,10 @@ export class Body {
     skinGroup.add(pre);
   }
 
-  private async loadGarment() {
-    const buf = await fetchBuffer('body/garment.glb');
-    const gltf = await gltfLoader().parseAsync(buf, '');
-    gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.material = this.studio.garmentMat; m.renderOrder = 1; } });
-    this.garment = gltf.scene;
-    this.layers.get('skin')!.group.add(gltf.scene);
+  private attachGarment(scene: THREE.Group) {
+    scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.material = this.studio.garmentMat; m.renderOrder = 1; } });
+    this.garment = scene;
+    this.layers.get('skin')!.group.add(scene);
   }
 
   private hi: Promise<number> | null = null;
@@ -288,33 +303,51 @@ export class Body {
   }
 
   private makeStage() {
-    // 接触阴影：一块由深到透的径向渐变，投在底座上
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-    const x = cv.getContext('2d')!;
-    const grd = x.createRadialGradient(128, 128, 0, 128, 128, 128);
-    grd.addColorStop(0, 'rgba(0,0,0,0.62)'); grd.addColorStop(0.4, 'rgba(0,0,0,0.26)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = grd; x.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(620, 380), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = -1.2; shadow.renderOrder = -1; shadow.name = 'contact-shadow';
+    // 底座上方的一张平面同时画刻线、网格和足底阴影。按屏幕导数控制线宽，
+    // 低视角看远端也保持连续，圆环无需额外的几何和绘制调用。
+    const marks = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: `
+        varying vec2 floorPos;
+        void main() {
+          floorPos = vec2(position.x, -position.y);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+        }`,
+      fragmentShader: `
+        varying vec2 floorPos;
+        float stripe(float dist, float px) {
+          return 1.0 - smoothstep(0.08, 1.0, abs(dist) / max(px, 0.01));
+        }
+        void main() {
+          vec2 p = floorPos;
+          float r = length(p);
+          float px = fwidth(r);
+          float outer = stripe(r - 465.0, px);
+          float inner = stripe(r - 412.0, px);
+          vec2 q = abs(p);
+          float axis = min(min(q.x, q.y), abs(q.x - q.y) * 0.707);
+          float spokes = stripe(axis, fwidth(axis));
+          float ink = 0.54 * outer + 0.24 * inner
+                    + 0.09 * (spokes + stripe(r - 228.0, px)) * step(r, 456.0);
+          // 模型脚跟与前掌的落点不同，鞋尖略向外。
+          vec2 foot = vec2(q.x - 95.0 - 0.10*p.y, p.y - 18.0) / vec2(59.0,145.0);
+          float shadow = 0.60 * exp(-1.7*dot(foot,foot)) + 0.21 * exp(-r*r/36000.0);
+          float alpha = ink + shadow * (1.0 - ink);
+          gl_FragColor = vec4(vec3(0.34,0.59,0.54) * ink / max(alpha,0.001), alpha);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(960, 960), marks);
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = -1.2;
+    shadow.renderOrder = -1; shadow.name = 'contact-shadow';
     this.overlayGroup.add(shadow);
     this.shadow = shadow;
 
-    // 底座：一块圆盘、两道细环、一张极坐标网格。圆盘的顶面在脚底下 2 毫米。
-    // 放在叠加层里：结构那一遍会整体换成编号材质和法线材质，底座不参与
-    const paint = (hex: string) => { const m = this.studio.createStructMaterial(); (m.uniforms.uColor.value as THREE.Color).set(hex); return m; };
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(470, 496, 20, 96), paint('#2a3b41'));
+    const base = this.studio.createStructMaterial();
+    base.uniforms.uColor.value.set('#183438');
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(470, 496, 20, 96), base);
     disc.position.y = -12;
-    const rings = [412, 470].map((r) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 1.1, 4, 160), paint(r === 470 ? '#6b847f' : '#45606a'));
-      ring.rotation.x = -Math.PI / 2; ring.position.y = -1.6;
-      return ring;
-    });
-    const grid = new THREE.PolarGridHelper(456, 12, 4, 96, 0x4b616b, 0x364c55);
-    const gm = grid.material as THREE.Material;
-    gm.transparent = true; gm.depthWrite = false; gm.opacity = 0.34;
-    grid.position.y = -1.6;
-    this.stage.add(disc, ...rings, grid);
+    this.stage.add(disc);
     this.overlayGroup.add(this.stage);
   }
 
@@ -476,7 +509,11 @@ export class Body {
 
   dispose() {
     for (const s of this.structures) { s.mesh.geometry.dispose(); s.mat.dispose(); }
-    const release = (o: THREE.Object3D) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; m?.dispose(); };
+    const release = (o: THREE.Object3D) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      o.material.dispose();
+    };
     this.stage.traverse(release);
     this.shadow?.traverse(release);
     this.depthMat.dispose();

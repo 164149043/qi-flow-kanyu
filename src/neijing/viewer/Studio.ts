@@ -1,10 +1,8 @@
 // 工作台观感的渲染管线，照 Z-Anatomy 的工作台设置复刻：
 //   光照贴图（Matcap）+ 凹陷加暗（大结构用屏幕空间遮蔽，细部用屏幕空间曲率）+ 黑色轮廓线。
-// 每帧画四遍：
-//   1. 结构画进 rtScene（带深度），随后皮肤、经线、穴位画进同一张图，共用这份深度，所以该挡住的会挡住；
-//   2. 法线和深度画进 rtND，给凹陷加暗用；
-//   3. 结构编号画进 rtId，轮廓线比较相邻像素的编号，编号变了就是物体的边；这张图也用来点选结构；
-//   4. 半分辨率算一遍遮蔽，再合成到屏幕。
+// 结构着色之后画皮肤、经线和穴位，共用场景深度。
+// 第二遍同时记录结构编号、法线和深度，用于拾取、描边和凹陷加暗。
+// 最后按需计算半分辨率遮蔽，再合成到屏幕。
 // 着色那遍每个结构一个材质实例（颜色、压暗、高亮各不相同；着色器程序只有一份）。
 // 编号不走材质：写在每个结构几何的顶点属性 aId 里，所以画编号那遍所有结构共用一个材质。
 import * as THREE from 'three-next';
@@ -15,15 +13,21 @@ const LIGHT = /* glsl */ `
 uniform sampler2D uMatcap;
 uniform float uMode;
 vec3 studioLight(vec3 N, vec3 V) {
-  if (uMode > 0.5) return texture2D(uMatcap, N.xy * 0.495 + 0.5).rgb;
+
   // 对照用：相机左上前方一盏主光，右后方一盏轮廓光，加上半球环境光和一点高光
   vec3 L1 = normalize(vec3(-0.5, 0.7, 0.8));
   vec3 L2 = normalize(vec3(0.8, 0.2, -0.6));
   float hemi = N.y * 0.5 + 0.5;
-  vec3 l = vec3(0.30 + 0.26 * hemi);
+  vec3 l = mix(vec3(0.18,0.21,0.24),vec3(0.54,0.57,0.58),hemi);
   l += vec3(0.95, 0.93, 0.90) * max(dot(N, L1), 0.0) * 0.82;
   l += vec3(0.55, 0.62, 0.75) * max(dot(N, L2), 0.0) * 0.35;
   l += vec3(pow(max(dot(N, normalize(L1 + V)), 0.0), 24.0) * 0.22);
+  // 近景下以视线为基准采样，避免画面边缘的高光错位。
+  if (uMode > 0.5) {
+    vec3 right = normalize(vec3(V.z, 0.0, -V.x));
+    vec2 uv = vec2(dot(right, N), dot(cross(V, right), N));
+    l = mix(l, texture2D(uMatcap, uv * 0.495 + 0.5).rgb, 0.78);
+  }
   return l;
 }`;
 
@@ -41,6 +45,7 @@ const STRUCT_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform vec3 uGlow;
 uniform float uGlowK;
+uniform float uTissue;
 uniform float uDim;
 uniform vec3 uDimColor;
 uniform float uOpacity;
@@ -57,7 +62,16 @@ void main() {
   col = mix(col, uDimColor * (0.6 + 0.4 * light), uDim * 0.8);
   // 高亮：向高亮色靠并整体提亮
   col = mix(col, uGlow * (0.45 + 0.55 * light), uGlowK * 0.7);
-  col *= 1.0 + uGlowK * 0.22;
+  col *= 1.0 + uGlowK * 0.18;
+  // 组织的湿润高光与边缘的散射。骨面保持哑光。
+  vec3 halfDir = normalize(V + normalize(vec3(-0.6,0.76,0.64)));
+  float facing = clamp(dot(N,V),0.0,1.0);
+  float sheen = pow(max(dot(N,halfDir),0.0),mix(16.0,64.0,uTissue));
+  float scatter = max(0.0, dot(N,normalize(vec3(0.85,-0.2,-0.45))));
+  col += uColor * vec3(0.26,0.09,0.055) * scatter * uTissue * (1.0-uDim);
+  float rim = pow(1.0-facing,3.0);
+  col += (1.0-uDim) * (vec3(0.96,0.81,0.68)*sheen*mix(0.025,0.15,uTissue)
+       + (vec3(0.028,0.058,0.062)+uColor*0.18*uTissue)*rim);
   gl_FragColor = vec4(col, uOpacity);
   #include <colorspace_fragment>
 }`;
@@ -66,28 +80,22 @@ void main() {
 const ID_VERT = /* glsl */ `
 attribute vec3 aId;
 varying vec3 vId;
+varying vec3 vN;
 void main() {
   vId = aId;
+  vN = normalMatrix * normal;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
 const ID_FRAG = /* glsl */ `
 varying vec3 vId;
-void main() { gl_FragColor = vec4(vId, 1.0); }`;
-
-const ND_VERT = /* glsl */ `
 varying vec3 vN;
-void main() {
-  vN = normalMatrix * normal;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
-
-const ND_FRAG = /* glsl */ `
-varying vec3 vN;
+layout(location = 1) out vec4 outNormal;
 void main() {
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
-  gl_FragColor = vec4(N * 0.5 + 0.5, 1.0);
+  gl_FragColor = vec4(vId, 1.0);
+  outNormal = vec4(N * 0.5 + 0.5, 1.0);
 }`;
 
 const SKIN_VERT = STRUCT_VERT;
@@ -101,11 +109,17 @@ void main() {
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(-vV);
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
   vec3 col = uColor * studioLight(N, V);
   // 掠射角更实一点，把身体轮廓勾出来；轮廓处再略提亮
-  float a = uOpacity + fres * 0.55 * (1.0 - uOpacity);
-  col += vec3(0.12) * fres * (1.0 - uOpacity);
+  float a = uOpacity + fres * 0.62 * (1.0 - uOpacity);
+  col *= mix(vec3(0.64,1.06,1.07), vec3(1.0), uOpacity);
+  float soft = 0.5 + 0.5 * dot(N, normalize(vec3(-0.4,0.6,0.7)));
+  col = mix(col, uColor * vec3(0.66,0.94,0.90) * (0.34 + 0.68 * soft), 0.16);
+  // 主光一侧保留暖色，背光侧用冷色勾边，透明区域保留脏腑颜色。
+  float key = smoothstep(-0.65,0.85,dot(N,normalize(vec3(-0.8,0.5,0.3))));
+  vec3 edge = mix(vec3(0.08,0.28,0.31),vec3(0.28,0.35,0.24),key);
+  col += edge * fres * (1.0 - 0.8*uOpacity);
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
   #include <colorspace_fragment>
 }`;
@@ -114,6 +128,7 @@ void main() {
 const DEPTH_GLSL = /* glsl */ `
 uniform sampler2D uDepth;
 uniform vec2 uProjScale;
+uniform vec2 uProjOffset;
 uniform float uNear;
 uniform float uFar;
 float viewDepth(vec2 uv) {
@@ -122,7 +137,7 @@ float viewDepth(vec2 uv) {
   return z;
 }
 vec3 viewPos(vec2 uv, float z) {
-  return vec3((uv * 2.0 - 1.0) / uProjScale * z, -z);
+  return vec3((uv * 2.0 - 1.0 + uProjOffset) / uProjScale * z, -z);
 }`;
 
 // 屏幕空间遮蔽：沿法线的半球里撒采样点，看有多少被前面的表面挡住
@@ -137,7 +152,7 @@ const vec3 K4 = vec3(-0.72, -0.12, 0.46), K5 = vec3(0.72, -0.05, 0.45), K6 = vec
 const vec3 K8 = vec3(-0.90, 0.22, 0.20), K9 = vec3(0.86, 0.32, 0.22), K10 = vec3(-0.22, -0.92, 0.18), K11 = vec3(0.24, 0.90, 0.20);
 void main() {
   vec4 n4 = texture2D(uNormal, vUv);
-  if (n4.a < 0.5) { gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); return; }
+  if (n4.a < 0.5) { gl_FragColor = vec4(0.0); return; }
   vec3 N = normalize(n4.xyz * 2.0 - 1.0);
   float zc = viewDepth(vUv);
   vec3 P = viewPos(vUv, zc);
@@ -156,19 +171,19 @@ void main() {
     k.xy = R * k.xy;
     vec3 S = P + (T * k.x + B * k.y + N * k.z) * uRadius;
     float zs = -S.z;
-    vec2 suv = (S.xy / zs) * uProjScale * 0.5 + 0.5;
+    vec2 suv = ((S.xy / zs) * uProjScale - uProjOffset) * 0.5 + 0.5;
     if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
     float zd = viewDepth(suv);
     // 采样点被更近的表面挡住才算遮蔽；挡得太远的不算，免得物体边缘发黑
     float range = smoothstep(0.0, 1.0, uRadius / max(abs(zd - zs), 0.001));
-    occ += step(zs + 0.6, zd) * range;
+    occ += step(zd + 0.6, zs) * range;
   }
-  gl_FragColor = vec4(vec3(1.0 - occ / 12.0), 1.0);
+  // 合成时以遮蔽量压暗，空旷处为零。
+  gl_FragColor = vec4(vec3(occ / 12.0), 1.0);
 }`;
 
 const COMPOSITE_FRAG = /* glsl */ `
 uniform sampler2D uColor;
-uniform sampler2D uNormal;
 uniform sampler2D uId;
 uniform sampler2D uAO;
 uniform vec2 uTexel;
@@ -194,12 +209,24 @@ float edgeTo(float a, float id) {
 }
 void main() {
   vec4 base = texture2D(uColor, vUv);
+  // 轮廓跨过背景时才取相邻像素，直接混合预乘颜色和透明度。
+  // 平坦背景和模型内部不做全屏模糊。
+  float coverage = fwidth(base.a);
+  if (coverage > 0.15 && uPx < 1.5) {
+    vec2 x = vec2(uTexel.x, 0.0), y = vec2(0.0, uTexel.y);
+    vec4 around = texture2D(uColor, vUv-x) + texture2D(uColor, vUv+x)
+                + texture2D(uColor, vUv-y) + texture2D(uColor, vUv+y);
+    if (min(base.a, around.a * 0.25) < 0.24) base = mix(base, around * 0.25, 0.36);
+  }
   float id = idOf(vUv);
   float isBody = step(0.5, id) * base.a;
   // 遮蔽：四个点平均，顺带把半分辨率的噪点抹平
-  float ao = texture2D(uAO, vUv + uAoTexel * vec2(-0.6, -0.6)).r + texture2D(uAO, vUv + uAoTexel * vec2(0.6, -0.6)).r
+  float ao = 0.0;
+  if (uAoStrength > 0.001) {
+    ao = texture2D(uAO, vUv + uAoTexel * vec2(-0.6, -0.6)).r + texture2D(uAO, vUv + uAoTexel * vec2(0.6, -0.6)).r
            + texture2D(uAO, vUv + uAoTexel * vec2(-0.6, 0.6)).r + texture2D(uAO, vUv + uAoTexel * vec2(0.6, 0.6)).r;
-  ao *= 0.25;
+    ao *= 0.25;
+  }
   // 曲率：同一结构内，中心比对角四个点远多少。远就是凹陷，近就是凸起。两个尺度叠加。
   float cavity = 0.0;
   if (uCavity > 0.001 && isBody > 0.5) {
@@ -236,8 +263,9 @@ void main() {
   // 背景：屏幕径向渐变，中心偏上一点，加一点抖动防色带
   vec2 q = (vUv - vec2(0.51, 0.57)) * vec2(uAspect, 1.0);
   vec3 bg = mix(uBgCenter, uBgEdge, smoothstep(0.08, 1.05, length(q) * 1.15));
-  bg += (hash(gl_FragCoord.xy) - 0.5) * 0.012;
-  col = mix(bg, col, base.a);
+  // 透明叠加层已经按 alpha 混过一次，不能再次将其颜色乘以 alpha。
+  bg += (hash(gl_FragCoord.xy) - 0.5) * 0.0012;
+  col += bg * (1.0 - base.a);
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -249,14 +277,11 @@ export interface CompositeOpts {
 export class Studio {
   /** 画结构编号用的材质，所有结构共用（编号在各自行几何的属性里） */
   readonly idMat: THREE.ShaderMaterial;
-  readonly ndMat: THREE.ShaderMaterial;
   readonly skinMat: THREE.ShaderMaterial;
   readonly garmentMat: THREE.ShaderMaterial;
   /** 所有材质共用的几个参数对象：换光照贴图时改这里，每个结构的材质、皮肤一起变 */
   private shared: { uMatcap: THREE.IUniform; uMode: THREE.IUniform; uDimColor: THREE.IUniform };
-  private flatTex: THREE.Texture;
   private rtScene!: THREE.WebGLRenderTarget;
-  private rtND!: THREE.WebGLRenderTarget;
   private rtId!: THREE.WebGLRenderTarget;
   private rtAO!: THREE.WebGLRenderTarget;
   private aoMat: THREE.ShaderMaterial;
@@ -266,20 +291,12 @@ export class Studio {
   near = 20; far = 30000;
 
   constructor(private renderer: THREE.WebGLRenderer) {
-    // 没有光照贴图时用的一张纯色：相当于均匀的正面光
-    const cv = document.createElement('canvas'); cv.width = cv.height = 2;
-    const ctx = cv.getContext('2d')!;
-    ctx.fillStyle = '#b8b8b8'; ctx.fillRect(0, 0, 2, 2);
-    this.flatTex = new THREE.CanvasTexture(cv);
-    this.flatTex.colorSpace = THREE.SRGBColorSpace;
-
     this.shared = {
-      uMatcap: { value: this.flatTex },
-      uMode: { value: 1 },
+      uMatcap: { value: null },
+      uMode: { value: 0 },
       uDimColor: { value: new THREE.Color(DIM) },
     };
     this.idMat = new THREE.ShaderMaterial({ vertexShader: ID_VERT, fragmentShader: ID_FRAG, side: THREE.DoubleSide });
-    this.ndMat = new THREE.ShaderMaterial({ vertexShader: ND_VERT, fragmentShader: ND_FRAG, side: THREE.DoubleSide });
     this.skinMat = new THREE.ShaderMaterial({ vertexShader: SKIN_VERT, fragmentShader: SKIN_FRAG, transparent: true, depthWrite: false, side: THREE.FrontSide,
       uniforms: { uMatcap: this.shared.uMatcap, uMode: this.shared.uMode, uColor: { value: new THREE.Color(SKIN_COLOR) }, uOpacity: { value: 1 } } });
     this.garmentMat = new THREE.ShaderMaterial({ vertexShader: SKIN_VERT, fragmentShader: SKIN_FRAG, side: THREE.DoubleSide,
@@ -289,24 +306,24 @@ export class Studio {
     // 结构和叠加层画在这张图里：sRGB 的 8 位图，深灰底上的渐变不会出色带
     this.rtScene = new THREE.WebGLRenderTarget(1, 1, { depthTexture: depth(1, 1), depthBuffer: true });
     this.rtScene.texture.colorSpace = THREE.SRGBColorSpace;
-    this.rtND = new THREE.WebGLRenderTarget(1, 1, { depthTexture: depth(1, 1), depthBuffer: true });
-    this.rtId = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true });
+    // 附件 0 保持最近邻采样，避免编号插值；附件 1 仍用线性采样。
+    this.rtId = new THREE.WebGLRenderTarget(1, 1, { count: 2, depthTexture: depth(1, 1) });
     this.rtId.texture.minFilter = THREE.NearestFilter; this.rtId.texture.magFilter = THREE.NearestFilter;
     this.rtAO = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
 
     const shared = {
-      uDepth: { value: this.rtND.depthTexture }, uProjScale: { value: new THREE.Vector2(1, 1) }, uNear: { value: this.near }, uFar: { value: this.far },
+      uDepth: { value: this.rtId.depthTexture }, uProjScale: { value: new THREE.Vector2(1, 1) }, uProjOffset: { value: new THREE.Vector2() }, uNear: { value: this.near }, uFar: { value: this.far },
     };
     this.aoMat = new THREE.ShaderMaterial({
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: AO_FRAG, depthTest: false, depthWrite: false,
-      uniforms: { ...shared, uNormal: { value: this.rtND.texture }, uFullTexel: { value: new THREE.Vector2(1, 1) }, uRadius: { value: 16 } },
+      uniforms: { ...shared, uNormal: { value: this.rtId.textures[1] }, uFullTexel: { value: new THREE.Vector2(1, 1) }, uRadius: { value: 16 } },
     });
     this.compMat = new THREE.ShaderMaterial({
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: COMPOSITE_FRAG, depthTest: false, depthWrite: false,
       uniforms: {
-        ...shared, uColor: { value: this.rtScene.texture }, uNormal: { value: this.rtND.texture }, uId: { value: this.rtId.texture }, uAO: { value: this.rtAO.texture },
+        ...shared, uColor: { value: this.rtScene.texture }, uId: { value: this.rtId.texture }, uAO: { value: this.rtAO.texture },
         uTexel: { value: new THREE.Vector2(1, 1) }, uAoTexel: { value: new THREE.Vector2(1, 1) }, uPx: { value: 1 },
         uAoStrength: { value: 0.85 }, uCavity: { value: 0.6 }, uOutline: { value: 1 }, uOutlineColor: { value: new THREE.Color(OUTLINE) },
         uBgCenter: { value: new THREE.Color(BG.center) }, uBgEdge: { value: new THREE.Color(BG.edge) }, uAspect: { value: 1 },
@@ -320,12 +337,12 @@ export class Studio {
    * 所以“共用一个材质、画之前再改颜色”行不通，后画的会把前面的颜色盖掉。
    * 光照贴图和压暗色是指向共享对象的引用，换贴图时不用逐个改。着色器代码都一样，程序在显卡上只有一份。
    */
-  createStructMaterial(): THREE.ShaderMaterial {
+  createStructMaterial(tissue = 0): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
       vertexShader: STRUCT_VERT, fragmentShader: STRUCT_FRAG, side: THREE.DoubleSide,
       uniforms: {
         uMatcap: this.shared.uMatcap, uMode: this.shared.uMode, uDimColor: this.shared.uDimColor,
-        uColor: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uGlowK: { value: 0 }, uDim: { value: 0 },
+        uTissue: { value: tissue }, uColor: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uGlowK: { value: 0 }, uDim: { value: 0 },
         // 不透明度。平时都是 1；肌肉层可以调低，半透明时看得见里面的骨骼和脏腑（材质的 transparent 由 Body 管）
         uOpacity: { value: 1 },
       },
@@ -334,14 +351,14 @@ export class Studio {
 
   /** 换光照贴图；传 null 退回普通灯光 */
   setMatcap(tex: THREE.Texture | null) {
-    this.shared.uMatcap.value = tex ?? this.flatTex;
+    this.shared.uMatcap.value = tex;
     this.shared.uMode.value = tex ? 1 : 0;
   }
 
   setSize(w: number, h: number, dpr = 1) {
     this.w = Math.max(1, Math.floor(w)); this.h = Math.max(1, Math.floor(h));
     const aw = Math.max(1, Math.floor(this.w / 2)), ah = Math.max(1, Math.floor(this.h / 2));
-    this.rtScene.setSize(this.w, this.h); this.rtND.setSize(this.w, this.h); this.rtId.setSize(this.w, this.h); this.rtAO.setSize(aw, ah);
+    this.rtScene.setSize(this.w, this.h); this.rtId.setSize(this.w, this.h); this.rtAO.setSize(aw, ah);
     const u = this.compMat.uniforms;
     u.uTexel.value.set(1 / this.w, 1 / this.h);
     u.uAoTexel.value.set(1 / aw, 1 / ah);
@@ -355,11 +372,11 @@ export class Studio {
   setCamera(cam: THREE.PerspectiveCamera) {
     const e = cam.projectionMatrix.elements;
     // 透视投影的缩放，可能带着镜头偏移，按未被偏移的部分还原
-    const sx = 2 * e[0] * cam.zoom, sy = 2 * e[5] * cam.zoom;
+    const sx = e[0], sy = e[5];
     this.near = cam.near; this.far = cam.far;
     for (const m of [this.aoMat, this.compMat]) {
       const u = m.uniforms;
-      u.uProjScale.value.set(sx, sy); u.uNear.value = cam.near; u.uFar.value = cam.far;
+      u.uProjScale.value.set(sx, sy); u.uProjOffset.value.set(e[8], e[9]); u.uNear.value = cam.near; u.uFar.value = cam.far;
     }
   }
 
@@ -379,26 +396,20 @@ export class Studio {
     const r = this.renderer;
     this.setEffects(effects, aoRadius);
     r.setRenderTarget(this.rtScene);
-    r.setClearColor(BG.edge, 0);
-    r.clear(true, true, false);
+    r.setClearColor(0x000000, 0);
+    if (!r.autoClear) r.clear(true, true, false);
     r.render(structGroup, camera);
     const ac = r.autoClear; r.autoClear = false;
     r.render(overlayGroup, camera);
     r.autoClear = ac;
-    // 2. 法线与深度
-    structGroup.overrideMaterial = this.ndMat;
-    r.setRenderTarget(this.rtND);
-    r.setClearColor(0x000000, 0);
-    r.clear(true, true, false);
-    r.render(structGroup, camera);
-    // 3. 编号
+    // 一次提交同时写入编号和法线，共享深度。
     structGroup.overrideMaterial = this.idMat;
     r.setRenderTarget(this.rtId);
     r.setClearColor(0x000000, 0);
-    r.clear(true, true, false);
+    if (!r.autoClear) r.clear(true, true, false);
     r.render(structGroup, camera);
     structGroup.overrideMaterial = null;
-    // 4. 遮蔽，合成
+    // 遮蔽，合成
     const needAo = effects.ao > 0.001;
     if (needAo) {
       r.setRenderTarget(this.rtAO);
@@ -413,8 +424,8 @@ export class Studio {
   }
 
   dispose() {
-    this.rtScene.dispose(); this.rtND.dispose(); this.rtId.dispose(); this.rtAO.dispose();
-    this.idMat.dispose(); this.ndMat.dispose(); this.skinMat.dispose(); this.garmentMat.dispose();
-    this.aoMat.dispose(); this.compMat.dispose(); this.flatTex.dispose();
+    this.rtScene.dispose(); this.rtId.dispose(); this.rtAO.dispose();
+    this.idMat.dispose(); this.skinMat.dispose(); this.garmentMat.dispose();
+    this.aoMat.dispose(); this.compMat.dispose();
   }
 }
