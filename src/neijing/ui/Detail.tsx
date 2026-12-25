@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNo
 import { ArrowLeftRight, MoveUpRight, Pause, Play, SkipBack, SkipForward, Waypoints, X } from 'lucide-react';
 import { useLayers } from '../layersStore';
 import { useNeijing, type Selection, type TourState } from '../store';
-import { actions, finalWuxing, viewerRef } from '../bridge';
+import { actions, finalWuxing, viewerRef, wxInputs } from '../bridge';
 import { describeStructure } from '../catalog';
 import { describePoint } from '../pointInfo';
 import type { Atlas, Point } from '../types';
@@ -29,11 +29,14 @@ interface FrameProps {
   children: ReactNode;
 }
 function Frame({ eyebrow, title, sub, tag, color, head, canSolo = true, why = '', foot, children }: FrameProps) {
+  const [folded, setFolded] = useState(false);
   const style = color ? { color, borderColor: `${color}55`, background: `${color}14` } : undefined;
   const solo = useNeijing((s) => s.solo !== null);
   return (
     <>
       <div className="dt-head">
+        <button type="button" className="dt-fold" aria-expanded={!folded}
+          onClick={() => setFolded(!folded)}>{folded ? '展开详情' : '收起详情'}</button>
         <div className="dt-eyebrow"><span>{eyebrow}</span>
           <button type="button" className="icon-button" aria-label="关闭" onClick={() => actions.clear()}><X size={16} /></button>
         </div>
@@ -102,7 +105,7 @@ function Parts({ id }: { id: string }) {
 
 // ---------------------------------------------------------------- 四张卡
 function ZangfuCard({ id }: { id: string }) {
-  const manual = useNeijing((s) => s.manual);
+  const manual = useNeijing(wxInputs);
   const z = ZANGFU_BY_ID.get(id); if (!z) return null;
   const v = finalWuxing(manual)[z.wx], t = tone(v), c = WX_COLOR[z.wx];
   const paired = z.paired ? ZANGFU_BY_ID.get(z.paired) : null;
@@ -138,6 +141,8 @@ function ZangfuCard({ id }: { id: string }) {
 }
 
 function MeridianCard({ code }: { code: string }) {
+  const ready = useLayers(s => s.load.organ.state === 'ready');
+  const organ = useNeijing(s => s.layers.organ);
   const m = MERIDIAN.get(code); if (!m) return null;
   const atlas = viewerRef.current?.atlas;
   const z = m.zangfu ? ZANGFU_BY_ID.get(m.zangfu) : null;
@@ -150,7 +155,7 @@ function MeridianCard({ code }: { code: string }) {
     <Frame eyebrow="认识这条经" title={m.zh} sub={m.en} tag={`${m.code} · ${codes.length} 穴`} color={m.color} canSolo={false}
       foot={
         <div className="dt-foot">
-          <button type="button" className="primary" onClick={() => actions.startTour(code)}><Waypoints size={15} />循行</button>
+          <button type="button" className="primary" onClick={() => actions.startTour(code)}><Waypoints size={15} />体表循行</button>
           <button type="button" className="secondary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
         </div>
       }>
@@ -161,6 +166,10 @@ function MeridianCard({ code }: { code: string }) {
       </dl>
       {inner && (
         <section className="dt-sec"><h3>内行</h3>
+          {ready && organ ? <div className="dt-foot">
+            <button type="button" className="secondary" onClick={() => actions.startTour(code,'inner')}>内行示意</button>
+            <button type="button" className="secondary" onClick={() => actions.startTour(code,'full')}>完整循行</button>
+          </div> : <p className="dt-note">开启并加载脏腑层后可播放内行支。</p>}
           {inner.map((p) => <p key={p.text} className="dt-inner">{p.text}</p>)}
           <p className="dt-note">图上的虚线从这条经入体的地方连到它属、络的脏腑。点按《灵枢·经脉》取，连法是示意。</p>
         </section>
@@ -250,7 +259,11 @@ function PointCard({ id }: { id: string }) {
   const g = group ? groupOf(group) : null;
   return (
     <Frame eyebrow="认识这个穴位" title={p.name_zh} sub={p.name_pinyin}
-      tag={`${p.code}${p.side === 'M' ? '' : p.side === 'L' ? ' · 左' : ' · 右'}`} color={m.color} canSolo={false}>
+      tag={`${p.code}${p.side === 'M' ? '' : p.side === 'L' ? ' · 左' : ' · 右'}`} color={m.color} canSolo={false}
+      foot={<div className="dt-foot">
+        <button type="button" className="primary" onClick={() => actions.startTour(p.meridian, 'surface', p)}>从此穴循行</button>
+        <button type="button" className="secondary" onClick={actions.focusSelection}>拉近观察<MoveUpRight size={14} /></button>
+      </div>}>
       <PointBody p={p} atlas={atlas} />
       <Links>
         {g && <button type="button" onClick={() => actions.selectGroup(group)}>← 回到{g.around ? '附近的穴' : `「${g.title}」`}</button>}
@@ -328,31 +341,59 @@ function GroupCard({ q }: { q: string }) {
 
 /** 循行卡：循行的时候顶替经卡。名号和正文是走到的那一站的，最底下一排是循行的控制 */
 function TourCard({ tour }: { tour: TourState }) {
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => { if (tour.playing) setExpanded(false); }, [tour.playing]);
+  const inner = tour.phase ? INNER[tour.meridian]?.[tour.phase - 1] : null;
   const m = MERIDIAN.get(tour.meridian);
   const atlas = viewerRef.current?.atlas;
   const p = m && atlas ? atlas.byId.get(`${m.code}${tour.i}_${tour.side}`) : undefined;
   const total = atlas?.codes.filter((c) => c.meridian === tour.meridian).length ?? 0;
   const prog = viewerRef.current?.tourProgress ?? 0;
+  const bar = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const viewer = viewerRef.current, el = bar.current;
+    if (!viewer || !el) return;
+    viewer.onProgress = value => {
+      el.value = String(Math.round(value*1000));
+      el.setAttribute('aria-valuetext', Math.round(100*value)+'%');
+    };
+    viewer.onProgress(viewer.pathProgress);
+    return () => { viewer.onProgress = undefined; };
+  }, []);
   if (!m) return null;
   return (
-    <Frame eyebrow={`循行 · ${m.zh}`} title={p?.name_zh ?? '起程'} sub={p?.name_pinyin}
-      tag={p ? `${p.code}${tour.side === 'M' ? '' : tour.side === 'L' ? ' · 左' : ' · 右'}　${p.index} / ${total}` : undefined}
+    <Frame eyebrow={`循行 · ${m.zh}`} title={inner ? '内行支 · 路径示意' : p?.name_zh ?? '起程'} sub={inner ? undefined : p?.name_pinyin}
+      tag={!inner && p ? `${p.code}${tour.side === 'M' ? '' : tour.side === 'L' ? ' · 左' : ' · 右'}　${p.index} / ${total}` : undefined}
       color={m.color} canSolo={false}
-      head={<div className="dt-progress" role="progressbar" aria-label="循行进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(prog * 100)}><i style={{ width: `${Math.max(2, prog * 100)}%`, background: m.color }} /></div>}
+      head={<>
+        <button className="tour-expand" aria-expanded={expanded}
+          onClick={() => { actions.tourPlaying(false); setExpanded(!expanded); }}>
+          {expanded ? '收起' : '详情'}
+        </button>
+        <div className="tour-seek">
+          <input ref={bar} type="range" min={0} max={1000} defaultValue={0} aria-label="循行进度"
+            style={{ accentColor: m.color }} onPointerDown={() => actions.tourPlaying(false)}
+            onChange={e => { actions.tourPlaying(false); viewerRef.current?.seekTour(+e.target.value/1000); }} />
+          <button type="button" aria-pressed={!tour.fixed} title="切换镜头跟随"
+            onClick={() => useNeijing.getState().setTour({ ...tour, fixed: !tour.fixed })}>
+            {tour.fixed ? '固定镜头' : '跟随镜头'}
+          </button>
+        </div>
+      </>}
       foot={
         <div className="dt-foot tour">
-          <button type="button" disabled={prog <= 0} title="上一站 (←)" aria-label="上一站" onClick={() => actions.tourStep(-1)}><SkipBack size={15} /><span>上一个</span></button>
+          <button type="button" disabled={!!tour.phase || prog <= 0} title="上一站 (←)" aria-label="上一站" onClick={() => actions.tourStep(-1)}><SkipBack size={15} /><span>上一个</span></button>
           <button type="button" className={tour.playing ? 'on' : ''} title={tour.playing ? '暂停 (空格)' : '播放 (空格)'} aria-label={tour.playing ? '暂停' : '播放'} onClick={() => actions.tourPlaying(!tour.playing)}>
             {tour.playing ? <Pause size={15} /> : <Play size={15} />}<span>{tour.playing ? '暂停' : '播放'}</span>
           </button>
-          <button type="button" disabled={prog >= 1} title="下一站 (→)" aria-label="下一站" onClick={() => actions.tourStep(1)}><SkipForward size={15} /><span>下一个</span></button>
+          <button type="button" disabled={!!tour.phase || prog >= 1} title="下一站 (→)" aria-label="下一站" onClick={() => actions.tourStep(1)}><SkipForward size={15} /><span>下一个</span></button>
           <button type="button" disabled={tour.side === 'M'} title="换到另一侧的线上" aria-label="换边" onClick={() => actions.tourSide(tour.side === 'L' ? 'R' : 'L')}><ArrowLeftRight size={15} /><span>换边</span></button>
           <button type="button" className="speed" title={`倍速 ${tour.speed} 倍，点一下换一档 (↑ ↓)`} aria-label={`倍速 ${tour.speed} 倍`} onClick={() => actions.tourSpeed(1, true)}><b>{tour.speed}×</b><span>倍速</span></button>
         </div>
       }>
-      {p && atlas && <PointBody p={p} atlas={atlas} raw={false} />}
-      {/* 体表走完以后光珠沿内行支入体。写在卡上，走到那一段的时候不用再换卡 */}
-      {INNER[tour.meridian] && <p className="dt-note">穴位走完以后，光珠沿内行支入体：{INNER[tour.meridian].map((x) => x.text).join('；')}。</p>}
+      {inner ? <p>{inner.text}</p> : p && atlas && <PointBody p={p} atlas={atlas} raw={false} />}
+      {!inner && <p className="dt-note">光珠与标记为避让模型会向外偏移，仅作循行示意。</p>}
+      {!inner && tour.mode === 'full' && INNER[tour.meridian] && <p className="dt-note">穴位走完以后，光珠沿内行支入体：{INNER[tour.meridian].map((x) => x.text).join('；')}。</p>}
     </Frame>
   );
 }

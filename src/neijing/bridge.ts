@@ -1,6 +1,6 @@
 // 页面状态和 3D 之间的桥：把状态折算成 Viewer 要的快照，以及一组带联动的动作（选一个脏腑，该开的层开；选穴位，镜头飞过去）。
 import { AUTO_SKIN, MUSCLE_OPACITY, useNeijing, type Selection, type TourState } from './store';
-import { combine, propagate, type WxState } from './core/wuxing';
+import { combine, propagate, type WxState, NEUTRAL, WX } from './core/wuxing';
 import { MERIDIAN, ZANGFU_BY_ID, LAYER_IDS, type LayerId } from './core/tables';
 import { stepSpeed } from './core/tour';
 import { groupOf } from './core/find';
@@ -14,8 +14,14 @@ import type { Structure } from './viewer/Body';
 /** Viewer 是个命令式的对象，不放进 React 状态里；界面组件通过它指挥镜头和拾取 */
 export const viewerRef: { current: Viewer | null } = { current: null };
 
+// 演示使用独立输入，退出即回到用户原来的滑块值。
+const examples = WX.map(w => ({ ...NEUTRAL, [w]: 95 }));
+export function wxInputs(s: ReturnType<typeof useNeijing.getState>) {
+  return s.demo ? examples[WX.indexOf(s.demo)] : s.manual;
+}
+
 let wxKey: WxState | null = null, wxVal: WxState | null = null;
-/** 最终旺衰：现在只有手动滑块一个来源；以后接了八字、饮食，也在这里叠加再传导 */
+/** 手动和演示输入使用同一套旺衰传导计算 */
 export function finalWuxing(manual: WxState): WxState {
   if (manual !== wxKey) { wxKey = manual; wxVal = propagate(combine(manual)); }
   return wxVal!;
@@ -39,6 +45,7 @@ export function sceneStateOf(s: ReturnType<typeof useNeijing.getState>): SceneSt
   const zf = sel?.kind === 'zangfu' ? sel.id : null;
   const duty = s.lab ? null : SHICHEN[dutyIndex(s.now, s.dutyOverride)].meridian;
   return {
+    quality: s.lab ? 'high' : s.quality,
     layers: s.layers,
     skinOpacity: s.skinOpacity,
     extraOrgans: s.extraOrgans,
@@ -51,7 +58,8 @@ export function sceneStateOf(s: ReturnType<typeof useNeijing.getState>): SceneSt
     solo: s.solo,
     hoverMeridian: s.hoverMer,
     duty,
-    wuxing: finalWuxing(s.manual),
+    wuxing: finalWuxing(wxInputs(s)),
+    wxSource: s.tab === 'wuxing' ? (s.demo ?? s.wxSource) : null,
     effects: s.effects,
     explode: s.explode,
     muscleOpacity: s.muscleOpacity,
@@ -105,7 +113,7 @@ export const actions = {
     if (id && fly) viewerRef.current?.focusPointById(id);
   },
   /** 开始循行这条经：从第一个穴走到最后一个穴，镜头跟着光珠走，卡片换成走到的那一站 */
-  startTour(code: string) {
+  startTour(code: string, mode: TourState['mode'] = 'surface', from?: { index: number; side: TourState['side'] }) {
     const s = useNeijing.getState();
     if (!MERIDIAN.has(code)) return;
     // 任督两脉的线在中线上，只有一份；其余的经左右各一条，上次走哪侧还走哪侧。倍速也沿用上次的
@@ -116,14 +124,14 @@ export const actions = {
     if (s.explode > 0) s.setExplode(0);
     s.setGroup(null);
     s.select({ kind: 'meridian', id: code }, null);
-    s.setTour({ meridian: code, side, i: 0, playing: true, speed: s.tour?.speed ?? 1 });
+    s.setTour({ mode, start: from?.index, meridian: code, side: from?.side ?? side, i: from?.index ?? 0, playing: true, speed: s.tour?.speed ?? 1 });
   },
   /** 结束循行。经还是选中的，镜头回到循行之前的位置 */
   stopTour() { const s = useNeijing.getState(); if (s.tour) s.setTour(null); },
   /** 循行里走到的上一站、下一站：走过去，到了停住，等按了播放再接着走 */
   tourStep(dir: 1 | -1) {
     const s = useNeijing.getState();
-    if (!s.tour) return;
+    if (!s.tour || s.tour.phase) return;
     s.setTour({ ...s.tour, playing: false });
     viewerRef.current?.tourStep(dir);
   },
@@ -178,6 +186,7 @@ export const actions = {
   /** 取消选中。镜头留在原地，“适应画面”或 H 键回周身 */
   clear() {
     const s = useNeijing.getState();
+    if (s.tour) { s.setTour(null); return; }
     if (s.solo) { actions.exitSolo(); return; }
     s.setGroup(null);
     s.select(null);
@@ -206,6 +215,7 @@ export const actions = {
   /** 开关一层。皮肤不透明时打开内层，自动把皮肤调淡；内层全关掉再调回来 */
   setLayer(id: LayerId, on: boolean) {
     const s = useNeijing.getState();
+    if (id === 'organ' && !on && s.tour && s.tour.mode !== 'surface') s.setTour(null);
     s.setLayerRaw(id, on);
     const inner = Object.entries(s.layers).filter(([k, v]) => k !== 'skin' && k !== id && v).length + (on ? 1 : 0);
     if (id !== 'skin' && on && s.layers.skin && s.skinOpacity > 0.99 && s.skinAuto) s.setSkinOpacity(AUTO_SKIN, true);

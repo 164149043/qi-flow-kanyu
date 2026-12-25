@@ -100,10 +100,6 @@ export function fitBoxDistance(box: { c: V3; h: V3 }, dir: V3, up: V3, f: number
 
 /** 选中之后右边浮出来的详情卡，连边距一共占的宽度。单独查看、“拉近观察”取景的时候把它让出来 */
 export const DETAIL_INSET = 440;
-/** 窄屏（700 像素以下）时详情卡贴在底下：离舞台底边 150 像素（拆解条和横过来的视角工具），最高占画面高度的 46%，取景再让 10 像素 */
-export const DETAIL_BOTTOM = 160;
-export const DETAIL_BOTTOM_RATIO = 0.46;
-
 /** 画面的哪一侧被挡住了多少像素 */
 export interface Insets { left?: number; right?: number; top?: number; bottom?: number }
 export interface ViewArea { cx: number; cy: number; halfW: number; halfH: number }

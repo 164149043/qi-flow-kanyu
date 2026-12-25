@@ -1,9 +1,9 @@
 // 右栏，操作台：五行环（一直都在）、五个旺衰滑块，下面按标签页切换内容（五行、时辰）。
-import type { CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { TABS } from '../store';
 import { useNeijing } from '../store';
-import { actions, dutyIndex, finalWuxing } from '../bridge';
-import { relations, tone, TONE_LABEL, WX, type Wx } from '../core/wuxing';
+import { actions, dutyIndex, finalWuxing, wxInputs } from '../bridge';
+import { relations, tone, TONE_LABEL, WX, SHENG, KE, type Wx } from '../core/wuxing';
 import { MERIDIAN, WX_NAMES, ZANGFU } from '../core/tables';
 import { SHICHEN, shichenHours } from '../core/shichen';
 import { WX_COLOR } from '../palette';
@@ -13,7 +13,9 @@ import { WuxingRing } from './WuxingRing';
 const zangOf = (w: Wx) => ZANGFU.find((z) => z.kind === '脏' && z.wx === w)!;
 
 function Sliders() {
-  const manual = useNeijing((s) => s.manual);
+  const manual = useNeijing(wxInputs);
+  const demo = useNeijing(s => s.demo);
+  const unavailable = useNeijing(s => !!s.tour || !!s.solo || s.explode > 0);
   const setManual = useNeijing((s) => s.setManual);
   const resetManual = useNeijing((s) => s.resetManual);
   const wuxing = finalWuxing(manual);
@@ -25,14 +27,23 @@ function Sliders() {
           <label key={w} className={`wx-row is-${t}`} style={{ '--c': WX_COLOR[w], '--p': `${manual[w]}%` } as CSSProperties}>
             <span className="wx-dot" />
             <span className="wx-label">{w}<small>{z.zh}</small></span>
-            <input className="rg" type="range" min={0} max={100} step={1} value={Math.round(manual[w])}
+            <input disabled={!!demo} className="rg" type="range" min={0} max={100} step={1} value={Math.round(manual[w])}
               onChange={(e) => setManual(w, +e.target.value)} aria-label={`${w}的旺衰`} />
             <output>{Math.round(v)}<small>{TONE_LABEL[t]}</small></output>
           </label>
         );
       })}
       <div className="wx-foot">
-        <span>拖一个，其余四行按生克跟着变</span>
+        <button type="button" className="mini" disabled={unavailable && !demo}
+          title={unavailable ? '请先返回完整人体并结束循行' : '依次演示木火土金水'}
+          onClick={() => {
+            const s = useNeijing.getState();
+            if (demo) { s.setDemo(null); return; }
+            s.setTab('wuxing'); s.setHoverMer(null);
+            s.setGroup(null); s.select(null);
+            if (!s.layers.organ) actions.setLayer('organ',true);
+            s.setDemo('木');
+          }}>{demo ? '结束演示' : '演示五行生克'}</button>
         <button type="button" className="mini" onClick={resetManual}>归平</button>
       </div>
     </div>
@@ -43,7 +54,7 @@ function Sliders() {
 const REL_MAX = 10;
 
 function Relations() {
-  const manual = useNeijing((s) => s.manual);
+  const manual = useNeijing(wxInputs);
   const rel = relations(finalWuxing(manual), WX_NAMES);
   if (!rel.length) return <p className="op-empty">五行持平，没有偏旺偏衰。</p>;
   return (
@@ -95,8 +106,9 @@ const SOON_TEXT: Record<string, string> = {
 };
 
 export function OpsPanel() {
+  const source = useNeijing(s => s.tab === 'wuxing' ? s.demo ?? s.wxSource : null);
   const tab = useNeijing((s) => s.tab);
-  const manual = useNeijing((s) => s.manual);
+  const manual = useNeijing(wxInputs);
   const sel = useNeijing((s) => s.sel);
   const now = useNeijing((s) => s.now);
   const override = useNeijing((s) => s.dutyOverride);
@@ -114,11 +126,12 @@ export function OpsPanel() {
       <WuxingRing
         wuxing={wuxing}
         sel={zfSel}
-        duty={zfSel ? null : duty}
+        source={source}
+        duty={zfSel || source ? null : duty}
         onPick={(id) => { setHoverMer(null); actions.selectZangfu(id === zfSel ? null : id); }}
         onHover={(id) => setHoverMer(id ? (ZANGFU.find((z) => z.id === id)?.meridian ?? null) : null)}
       />
-      <p className="op-cap">{WX.map((w) => `${w}${zangOf(w).zh}`).join(' · ')}　腑随其脏</p>
+      <p className="op-cap">{source ? <LinkSummary w={source}/> : '滑块调节输入，右侧显示传导结果'}</p>
       <Sliders />
       <nav className="op-tabs" role="tablist" aria-label="内容">
         {TABS.map((t) => (
@@ -131,7 +144,8 @@ export function OpsPanel() {
       <section className="op-body">
         {tab === 'wuxing' && (
           <>
-            <h3 className="op-h3">生克结论</h3>
+            <h3 className="op-h3">生克推演</h3>
+            <p className="op-note">传统理论教学模拟，数值不代表身体检测结果。</p>
             <Relations />
           </>
         )}
@@ -150,4 +164,26 @@ export function OpsPanel() {
       </section>
     </aside>
   );
+}
+
+function LinkSummary({ w }: { w: Wx }) {
+  const z = zangOf(w);
+  const pair = ZANGFU.find(item => item.id === z.paired)!;
+  return <><b style={{ color: WX_COLOR[w] }}>{w} · {z.zh}与{pair.zh}</b>　{w}生{SHENG[w]}　{w}克{KE[w]}</>;
+}
+
+export function DemoPlayer() {
+  const w = useNeijing(s => s.demo);
+  const stop = useNeijing(s => s.setDemo);
+  const paused = useNeijing(s => s.about || s.drawer !== null);
+  useEffect(() => {
+    if (!w || paused) return;
+    const timer = window.setTimeout(() => stop(WX[WX.indexOf(w)+1] ?? null), 3800);
+    return () => clearTimeout(timer);
+  },[w,paused,stop]);
+  if (!w) return null;
+  return <div className="demo-player">
+    <span role="status"><small>生克演示　{WX.indexOf(w)+1} / 5</small><LinkSummary w={w}/></span>
+    <button type="button" className="mini" onClick={() => stop(null)}>结束演示</button>
+  </div>;
 }

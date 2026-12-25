@@ -39,6 +39,7 @@ function arrow(a: Wx, b: Wx, pad: number) {
 
 interface Props {
   wuxing: WxState;
+  source: Wx | null;
   /** 环上选中的脏腑：脏或腑的编号，没选中为 null */
   sel: string | null;
   duty: string | null;
@@ -46,7 +47,7 @@ interface Props {
   onHover: (id: string | null) => void;
 }
 
-export function WuxingRing({ wuxing, sel, duty, onPick, onHover }: Props) {
+export function WuxingRing({ wuxing, source, sel, duty, onPick, onHover }: Props) {
   const zangOf = (w: Wx) => ZANGFU.find((z) => z.kind === '脏' && z.wx === w)!;
   const fuOf = (z: ZangfuInfo) => ZANGFU.find((x) => x.id === z.paired);
   return (
@@ -60,7 +61,7 @@ export function WuxingRing({ wuxing, sel, duty, onPick, onHover }: Props) {
         {SHENG.map(([a, b]) => {
           const s = seg(a, b, R + 4);
           return (
-            <g key={a + b} className={isWang(wuxing[a]) || isShuai(wuxing[b]) ? 'on' : ''}>
+            <g key={a + b} className={source ? (source === a ? 'flow' : '') : isWang(wuxing[a]) || isShuai(wuxing[b]) ? 'on' : ''}>
               <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} />
               <polygon points={arrow(a, b, R + 5.5)} />
             </g>
@@ -70,7 +71,7 @@ export function WuxingRing({ wuxing, sel, duty, onPick, onHover }: Props) {
       <g className="wx-ke">
         {KE.map(([a, b]) => {
           const s = seg(a, b, R + 4, BESIDE[a + b] ?? 0);
-          return <line key={a + b} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} className={isWang(wuxing[a]) ? 'on' : ''} />;
+          return <line key={a + b} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} className={source ? (source === a ? 'flow' : '') : isWang(wuxing[a]) ? 'on' : ''} />;
         })}
       </g>
       {WX.map((w) => {
@@ -83,7 +84,7 @@ export function WuxingRing({ wuxing, sel, duty, onPick, onHover }: Props) {
         const C = 2 * Math.PI * (R + 3);
         return (
           <g key={w}>
-            <g className={`wx-node${selected ? ' is-sel' : ''}${fuSel ? ' is-fu-sel' : ''} is-${t}`} transform={`translate(${x} ${y})`}
+            <g className={`wx-node${source === w ? ' origin' : ''}${selected ? ' is-sel' : ''}${fuSel ? ' is-fu-sel' : ''} is-${t}`} transform={`translate(${x} ${y})`}
               role="button" tabIndex={0} aria-label={`${z.zh}，属${w}，旺衰 ${Math.round(v)}`}
               onClick={() => onPick(z.id)}
               onMouseEnter={() => onHover(z.id)} onMouseLeave={() => onHover(null)}

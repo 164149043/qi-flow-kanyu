@@ -5,9 +5,9 @@ import * as THREE from 'three-next';
 import { OrbitControls } from 'three-next/examples/jsm/controls/OrbitControls.js';
 import type { Atlas, Point, Vec3 } from '../types';
 import { MERIDIANS, ZANGFU_BY_ID, type LayerId } from '../core/tables';
-import { excess, type WxState } from '../core/wuxing';
+import { excess, type WxState, type Wx, WX, NEUTRAL } from '../core/wuxing';
 import { SKIN_COLOR, WX_COLOR } from '../palette';
-import { DETAIL_BOTTOM, DETAIL_BOTTOM_RATIO, DETAIL_INSET, fitBoxDistance, inSolo, isPart, isRef, shownZangfu, soloKey, viewArea, type Insets, type SoloTarget, type StructRef, type ViewArea } from '../core/solo';
+import { DETAIL_INSET, fitBoxDistance, inSolo, isPart, isRef, shownZangfu, soloKey, viewArea, type Insets, type SoloTarget, type StructRef, type ViewArea } from '../core/solo';
 import { explodeOffset, packWall, type ExplodePiece, type Wall } from '../core/explode';
 import { INNER, pointAt, routeOf, stepOf, tourPlan, type InnerAnchor, type TourPlan, type TourRoute } from '../core/tour';
 import { groupOf, nearPoints } from '../core/find';
@@ -18,6 +18,8 @@ import { MeridianLines, type LineState } from './MeridianLines';
 import { Body, type Structure } from './Body';
 import { Studio } from './Studio';
 import { TourLine } from './TourLine';
+import { QualityControl, renderScale, type Quality } from '../core/quality';
+import { Surface } from './Surface';
 import { makeOrb } from './Orb';
 
 export const BODY_CENTER = new THREE.Vector3(0, 865, 0);
@@ -37,6 +39,7 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
 
 /** 页面推给 3D 的状态快照 */
 export interface SceneState {
+  quality: Quality;
   layers: Record<LayerId, boolean>;
   skinOpacity: number;
   extraOrgans: boolean;
@@ -56,6 +59,7 @@ export interface SceneState {
   duty: string | null;
   /** 最终的五行旺衰 */
   wuxing: WxState;
+  wxSource: Wx | null;
   effects: Effects;
   /** 拆解进度，0 到 100 */
   explode: number;
@@ -87,6 +91,7 @@ interface TourRun {
   surface: number;
   /** 正在走的一段：起点、终点、何时开始、走多久 */
   from: number; to: number; t0: number; dur: number;
+  pausedAt?: number; manual?: boolean; tail?: boolean;
   moving: boolean;
   /** 换线路的时候镜头先飞过去，到位了再往前走 */
   waitCam: boolean;
@@ -102,8 +107,6 @@ interface TourRun {
 }
 /** 循行时镜头离光珠多远（毫米） */
 const TOUR_DISTANCE = 640;
-/** 窄屏上循行卡最高占画面高度的多少（样式里是同一个数）。平时是 core/solo.ts 的 DETAIL_BOTTOM_RATIO */
-const TOUR_BOTTOM_RATIO = 0.62;
 /** 循行走到一站停多久（毫秒，一倍速下）。倍速再按比例缩短 */
 const TOUR_HOLD = 2000;
 
@@ -138,6 +141,9 @@ export class Viewer {
   private last: SceneState;
   private hoverPoint = -1;
   private lastLw = 0;
+  private homeFraming = false;
+  private shownWx: WxState = { ...NEUTRAL };
+  private wxTransition?: { start: number; from: WxState };
   private matcap: THREE.Texture | null = null;
   width = 1; height = 1; dpr = 1;
   /**
@@ -150,7 +156,7 @@ export class Viewer {
   /** 详情卡开没开：开着的时候取景要让出它占的那一条 */
   private detailOn = false;
   /** 详情卡贴在哪一边：宽屏在右边，画面横着让出半张卡；窄屏贴在底下，取景时下面多让一截，画面不挪 */
-  private detailSide: 'right' | 'bottom' = 'right';
+  private detailSide: 'right' | 'inline' = 'right';
   /** 画面四周被顶栏、拆解条挡住多少像素（CSS 像素）。详情浮层不算在里面，取景时按需要再加 */
   private insets: Insets = {};
   /** 画面里没被面板挡住的那一块（CSS 像素），现在生效的那一份：单独查看时算上了详情浮层 */
@@ -181,8 +187,12 @@ export class Viewer {
   private tour: TourRun | null = null;
   /** 循行的线（每条线路一层）和光珠 */
   private tourLines: TourLine[] = [];
-  private orb: THREE.Object3D | null = null;
+  private orb: THREE.Group | null = null;
+  private pulseStart = -Infinity;
+  onStation?: (x: number, y: number, label: string) => void;
   /** 光珠此刻被不被身体挡着 */
+  private surface?: Surface;
+  onPhase = (_phase: number) => {};
   private orbSolid = true;
   /** 开始循行时镜头在哪，结束了飞回去 */
   private tourHome: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
@@ -203,10 +213,12 @@ export class Viewer {
   private _raw = new THREE.Vector3();
   private _n = new THREE.Vector3();
   private _want = new THREE.Vector3();
+  private aim = new THREE.Vector3();
   /** 算遮挡让路时投角点用的临时向量（四维的：要留着投影后的 w 好除） */
   private _v4 = new THREE.Vector4();
   private _v3 = new THREE.Vector3();
   /** 每画完一帧调一次。画面上的名字标签靠它跟着镜头走 */
+  onProgress?: (progress: number) => void;
   onFrame: () => void = () => {};
   /** 让路的名单变了调一次。左下角“可见结构”的数目靠它跟着改 */
   onOcclude: () => void = () => {};
@@ -237,10 +249,11 @@ export class Viewer {
     c.autoRotateSpeed = 0.65;
     c.target.copy(BODY_CENTER);
     c.addEventListener('change', () => this.requestRender());
-    c.addEventListener('start', () => { this.tween = null; this.soloMoved = true; this.tourInterrupt(); });
+    c.addEventListener('start', () => { this.homeFraming = false; this.tween = null; this.soloMoved = true; this.tourInterrupt(); });
     // 捕获阶段先于轨道控制自己的监听：它一动就报“用户动了镜头”，那时要已经知道鼠标按着没有
     canvas.addEventListener('pointerdown', () => { this.pointerHeld = true; }, { capture: true });
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel',this.onPointerUp);
     this.controls = c;
 
     this.body = new Body(atlas.body, this.studio);
@@ -248,6 +261,10 @@ export class Viewer {
     this.body.onProgress = (id, f, state) => {
       this.onLayer(id, f, state);
       if (state !== 'ready') return;
+      if (id === 'skin' && this.tour && !this.surface) {
+        const { state, cur } = this.tour;
+        this.dropTour(); this.beginTour(state,cur);
+      }
       // 新到的结构要按当前的选中状态和旺衰上色；墙上有它的一格，排墙要重来
       this.syncColors(this.last); this.wall = null;
       // 脏腑层到了，选中着的经的内行支这才连得到脏腑上
@@ -278,19 +295,29 @@ export class Viewer {
     this.overlayRoot.add(this.lines.group);
 
     this.apply(initial, true);
-    this.reducedMotion.addEventListener?.('change', () => this.requestRender());
+    this.reducedMotion.addEventListener?.('change', this.onMotionChange);
   }
 
+  private onMotionChange = () => this.requestRender();
+
   /** 光照贴图是异步加载的，到了再换上 */
-  async loadMatcap() {
+  private loadingMatcap = false;
+  private disposed = false;
+  private async loadMatcap() {
+    if (this.loadingMatcap || this.matcap || this.disposed) return;
+    this.loadingMatcap = true;
     try {
       const img = await loadImage('matcap/basic_bright.png');
+      if (this.disposed) return;
       const tex = new THREE.Texture(img); tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
       tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false;
       this.matcap = tex;
-      this.studio.setMatcap(this.last.effects.matcap ? tex : null);
-      this.requestRender();
+      if (this.last.effects.matcap) {
+        this.studio.setMatcap(tex);
+        this.requestRender();
+      }
     } catch (e) { console.error(e); }
+    finally { this.loadingMatcap = false; }
   }
 
   // ---------------------------------------------------------------- 状态
@@ -300,8 +327,8 @@ export class Viewer {
 
   /** 画面四周被挡住多少（窗口大小变了的时候会变） */
   setInsets(insets: Insets) { this.insets = insets; this.area = this.areaFor(); }
-  /** 详情卡换了一边贴（窗口拉窄、拉宽跨过 700 像素） */
-  setDetailSide(side: 'right' | 'bottom') {
+  /** 宽屏右侧悬浮，窄屏直接使用分区后的画布尺寸。 */
+  setDetailSide(side: 'right' | 'inline') {
     if (side === this.detailSide) return;
     this.detailSide = side;
     this.area = this.areaFor();
@@ -315,9 +342,8 @@ export class Viewer {
   /** 没被挡住的那一块。详情卡开着的时候把它占的那一条也让出来 */
   private areaFor(): ViewArea {
     const right = (this.insets.right ?? 0) + (this.detailOn && this.detailSide === 'right' ? DETAIL_INSET : 0);
-    // 窄屏的详情卡贴在拆解条上面，最高占画面高度的 46%（数字见 core/solo.ts）；循行卡高一些
-    const bottom = this.detailOn && this.detailSide === 'bottom' ? Math.max(this.insets.bottom ?? 0, this.height * (this.tour ? TOUR_BOTTOM_RATIO : DETAIL_BOTTOM_RATIO) + DETAIL_BOTTOM) : this.insets.bottom ?? 0;
-    return viewArea(this.width, this.height, { ...this.insets, right, bottom });
+    if (this.detailOn && this.detailSide === 'inline') return viewArea(this.width, this.height, { top: this.tour ? 0 : 46 });
+    return viewArea(this.width, this.height, { ...this.insets, right });
   }
   /** 详情卡出进来、收回去：取景的区域变了，画面横着挪过去。机器不动 */
   private setDetail(on: boolean, animate: boolean) {
@@ -333,6 +359,8 @@ export class Viewer {
 
   apply(next: SceneState, force = false) {
     const a = this.last, b = next;
+    // 抽屉、标签和搜索框的变化不影响场景，避免唤醒静止画布。
+    if (!force && (Object.keys(b) as (keyof SceneState)[]).every(k => a[k] === b[k])) return;
     let colors = force;
     if (colors || a.layers !== b.layers || a.extraOrgans !== b.extraOrgans) {
       for (const id of Object.keys(b.layers) as LayerId[]) if (a.layers[id] !== b.layers[id] || force) this.body.want(id, b.layers[id]);
@@ -351,18 +379,32 @@ export class Viewer {
     if (soloChanged || a.explode !== b.explode) this.applyExplode(b.explode, !!b.solo);
     // 循行：开始、结束、暂停、继续、换边
     if (a.tour !== b.tour) this.applyTour(b.tour);
-    if (colors || a.zangfu !== b.zangfu || a.meridian !== b.meridian || a.hoverMeridian !== b.hoverMeridian || a.duty !== b.duty
+    if (force || a.wuxing !== b.wuxing || a.tour !== b.tour) {
+      if (force || this.reducedMotion.matches || b.tour || !b.wxSource) {
+        this.wxTransition = undefined;
+        this.shownWx = b.wuxing;
+      } else {
+        this.wxTransition = { start: performance.now(), from: { ...this.shownWx } };
+      }
+    }
+    if (colors || a.wxSource !== b.wxSource || a.zangfu !== b.zangfu || a.meridian !== b.meridian || a.hoverMeridian !== b.hoverMeridian || a.duty !== b.duty
       || a.solo !== b.solo || a.structure !== b.structure || a.explode !== b.explode || a.tour !== b.tour || a.group !== b.group
       || a.pointId !== b.pointId || a.wuxing !== b.wuxing || a.showPoints !== b.showPoints || a.showLines !== b.showLines) {
       this.syncColors(b); colors = true;
     }
     if (force || a.effects !== b.effects) {
+      if (b.effects.matcap) void this.loadMatcap();
       this.studio.setMatcap(b.effects.matcap ? this.matcap : null);
       this.studio.setEffects(b.effects, 16);
     }
     if (force || a.autoRotate !== b.autoRotate) this.setAutoRotate(b.autoRotate);
     this.syncInner(b);
     this.last = b;
+    if (a.quality !== b.quality) {
+      clearTimeout(this.restoreTimer);
+      this.control.reset();
+      this.updateBuffers();
+    }
     this.requestRender();
   }
 
@@ -474,6 +516,7 @@ export class Viewer {
 
   /** 推近（factor 小于 1）或拉远（大于 1） */
   zoom(factor: number) {
+    this.homeFraming = false;
     this.tween = null;
     this.camera.position.sub(this.controls.target).multiplyScalar(factor)
       .clampLength(this.controls.minDistance * 1.05, this.controls.maxDistance).add(this.controls.target);
@@ -545,7 +588,9 @@ export class Viewer {
     const zfId = s.solo?.kind === 'zangfu' ? s.solo.id : s.zangfu;
     const zf = zfId ? ZANGFU_BY_ID.get(zfId) ?? null : null;
     const targets = zf ? (zf.id === 'xinbao' ? ['xin'] : [zf.id]) : [];
-    const wx = s.wuxing;
+    const wx = this.shownWx;
+    const source = !s.meridian && !s.pointId && !s.structure && !s.group && !s.hoverMeridian &&
+      !s.solo && !s.tour && !zf && s.explode <= 2 ? s.wxSource : null;
     const wxColor = new THREE.Color();
     const organFocus = !!zf;
     const solo = !!s.solo;
@@ -553,7 +598,7 @@ export class Viewer {
     // 平时选中的一个结构（不是整个脏腑）
     const picked = !s.solo && s.structure ? s.structure : null;
     // 当令的经所属的脏腑。心包没有实体，用心脏代替。亮着一组穴位的时候，当令的先不亮，免得混进去
-    const dutyMer = !zf && s.duty && !s.group ? merByCode.get(s.duty) : undefined;
+    const dutyMer = !source && !zf && s.duty && !s.group ? merByCode.get(s.duty) : undefined;
     const dutyZf = dutyMer ? (dutyMer.zangfu === 'xinbao' ? 'xin' : dutyMer.zangfu) : null;
     const dutyWx = dutyMer?.wx ?? null;
     // 选中一条经：它属、络的脏腑（相表里的那一对）亮起来，和内行支的虚线对着看。
@@ -586,11 +631,18 @@ export class Viewer {
       } else if (dutyZf && dutyWx && st.zangfu === dutyZf) {
         wxColor.set(WX_COLOR[dutyWx]); st.glow.copy(wxColor); glowK = 0.45;
       }
-      if (st.zangfu) {
+      if (st.zangfu && !s.tour && !s.solo && !picked && !zf && !s.meridian && !s.pointId && !s.group) {
         const z = ZANGFU_BY_ID.get(st.zangfu);
         if (z) {
           // 旺衰的轻重跟着偏离的程度走：刚过门槛看不出什么，拉到头才到最亮、最暗
           const x = excess(wx[z.wx]);
+          if (source) {
+            const strength = Math.abs(wx[z.wx]-50)/50;
+            const primary = source === z.wx;
+            st.show.lerp(wxColor.set(WX_COLOR[z.wx]),primary ? 0.33 : strength*0.55);
+            if (primary) { st.glow.copy(wxColor); glowK = 0.24 + 0.58 * Math.max(0, (wx[z.wx] - 50) / 50); }
+            else dim = 0.34 * (1-strength);
+          }
           if (x > 0) {
             if (wx[z.wx] > 50) { wxColor.set(WX_COLOR[z.wx]); st.glow.copy(wxColor); glowK = Math.max(glowK, 0.6 * x); }
             else if (!solo) dim = Math.max(dim, 0.42 * x);
@@ -620,10 +672,14 @@ export class Viewer {
       else if (zf) {
         ls = m.zangfu === zf.id ? 2 : 0.5;
         if (ls === 2 && zf.wx) emphasis = new THREE.Color(WX_COLOR[zf.wx]);
+      } else if (source) {
+        const active = m.wx === source;
+        ls = active ? 2 : 0.5;
+        if (active) emphasis = new THREE.Color(WX_COLOR[source]).multiplyScalar(0.65 + wx[source]/120);
       } else if (s.duty && !s.group) ls = m.code === s.duty ? 2 : 0.5;
-      if (bare) ls = 0;
-      // 循行：只留这一条经的暗线当底，走过的那段由循行线亮着画出来；别的经先收起来
-      if (this.tour) ls = m.code === this.tour.state.meridian ? (bare ? 0 : 0.5) : 0;
+      if (bare || !s.showLines) ls = 0;
+      // 循行线自己画明暗两段，避免两套路径重影。
+      if (this.tour) ls = 0;
       this.lines.setState(m.code, ls, dim, emphasis);
     }
 
@@ -637,10 +693,11 @@ export class Viewer {
     for (let i = 0; i < pts.length; i++) {
       const m = pts[i].meridian;
       const inGroup = grp !== null && grp.has(pts[i].id);
-      const focused = s.meridian === m || (!s.meridian && !!zf && zangOfMer.get(m) === zf.id) || (!s.meridian && !zf && !grp && s.duty === m) || inGroup;
-      const dimmed = (s.meridian || s.hoverMeridian || zf || s.duty || grp !== null) && !focused;
+      const linked = source && merByCode.get(m)?.wx === source;
+      const focused = source ? linked : s.meridian === m || (!s.meridian && !!zf && zangOfMer.get(m) === zf.id) || (!s.meridian && !zf && !grp && s.duty === m) || inGroup;
+      const dimmed = (source || s.meridian || s.hoverMeridian || zf || s.duty || grp !== null) && !focused;
       const sel = s.pointId === pts[i].id;
-      const c = this.baseColors[i];
+      const c = linked && source ? wxColor.set(WX_COLOR[source]) : this.baseColors[i];
       if (dimmed && !sel) { C[i * 3] = c.r + (dim.r - c.r) * 0.72; C[i * 3 + 1] = c.g + (dim.g - c.g) * 0.72; C[i * 3 + 2] = c.b + (dim.b - c.b) * 0.72; }
       else { C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b; }
       // 穴位。单独查看、拆解的时候不画
@@ -648,7 +705,7 @@ export class Viewer {
       F[i] = sel ? 1 : 0;
       // 循行：只留这条经这一侧的穴。走到的那一站带上选中的环，到过的亮着，没到的先暗着
       if (tour) {
-        const mine = !bare && m === tour.state.meridian && pts[i].side === tour.state.side;
+        const mine = tour.leg < tour.surface && !bare && m === tour.state.meridian && pts[i].side === tour.state.side;
         if (!mine) S[i] = 0;
         else if (pts[i].index === tour.cur) { S[i] = 1; F[i] = 1; }
         else {
@@ -676,19 +733,86 @@ export class Viewer {
     const T = this.tour;
     if (!T) return 0;
     const n = T.plan.order.length;
-    return n > 1 ? T.plan.order.indexOf(T.cur) / (n - 1) : 1;
+    if (T.done) return 1;
+    if (T.leg >= T.surface) return (T.leg - T.surface) / (T.plan.routes.length - T.surface);
+    return n > 1 ? Math.max(0,T.plan.order.indexOf(T.cur)) / (n - 1) : 0;
+  }
+
+  get pathProgress() {
+    const t = this.tour;
+    if (!t || t.done) return t ? 1 : 0;
+    const routes = t.plan.routes;
+    const total = routes.reduce((sum,r) => sum+r.total,0);
+    let distance = t.s;
+    for (let i=0; i<t.leg; i++) distance += routes[i].total;
+    return total ? distance/total : 0;
+  }
+
+  /** 拖动进度条时定位到所在段。恢复播放只补走这一段剩余的路。 */
+  seekTour(fraction: number) {
+    const t = this.tour;
+    if (!t || t.state.playing) return;
+    const routes = t.plan.routes;
+    let s = THREE.MathUtils.clamp(fraction,0,1) * routes.reduce((sum,r) => sum+r.total,0);
+    let leg = 0;
+    while (leg+1 < routes.length && s > routes[leg].total) s -= routes[leg++].total;
+    const r = routes[leg];
+    const passed = routes.slice(0,leg).flatMap(x => x.stops).concat(r.stops.filter(x => x.s <= s));
+    const next = r.stops.find(x => x.s > s);
+    t.passed = new Set(passed.map(x => x.index));
+    t.cur = passed.at(-1)?.index ?? -1;
+    t.leg = leg; t.from = t.s = Math.min(s,r.total); t.to = next?.s ?? r.total;
+    t.dur = this.tourDur(t,t.from,t.to);
+    t.pausedAt = t.t0 = performance.now(); t.holdUntil = t.t0;
+    t.manual = t.waitCam = false;
+    t.done = fraction >= 1;
+    t.moving = !t.done && t.s < t.to;
+    t.tail = t.moving && !next;
+    this.tween = null;
+    this.drawTour(t);
+    t.follow = !t.state.fixed;
+    if (t.follow) this.tourLook(t,false);
+    this.onTourArrive(t.cur);
+    this.onPhase(Math.max(0,leg-t.surface+1));
+    this.syncColors(this.last);
+    this.requestRender();
   }
 
   private applyTour(next: TourState | null) {
     const T = this.tour;
     if (!next) { if (T) this.endTour(); return; }
     // 新开一段、换边、走完了再播：都重新搭
-    if (!T || T.state.meridian !== next.meridian) { this.dropTour(); this.beginTour(next); return; }
+    if (!T || T.state.meridian !== next.meridian || T.state.mode !== next.mode) { this.dropTour(); this.beginTour(next,next.start); return; }
     if (T.state.side !== next.side) { const cur = T.cur; this.dropTour(); this.beginTour(next, cur); return; }
-    if (next.playing && T.done) { this.dropTour(); this.beginTour(next); return; }
+    if (next.playing && T.done) { this.dropTour(); this.beginTour(next,next.start); return; }
     // 停下之后接着播：镜头回到光珠上
-    if (next.playing && !T.state.playing) T.follow = true;
+    if (!next.playing && T.state.playing) {
+      T.pausedAt = performance.now();
+      T.manual = false;
+      if (this.tween) T.follow = false;
+      this.tween = null;
+    }
+    if (next.playing && !T.state.playing) {
+      const elapsed = T.pausedAt === undefined ? 0 : performance.now() - T.pausedAt;
+      T.t0 += elapsed; T.holdUntil += elapsed;
+      T.pausedAt = undefined; T.manual = false;
+      if (!T.follow && !next.fixed && next.fixed === T.state.fixed) {
+        this.tourLook(T, true);
+        // 拖动后先回到暂停点，再从剩余路段继续，避免镜头飞回时错过穴位。
+        if (this.tween && T.moving) {
+          T.from = T.s;
+          T.dur = this.tourDur(T, T.from, T.to);
+          T.waitCam = true;
+        } else if (this.tween) T.holdUntil += this.tween.dur;
+      }
+      T.follow = !next.fixed;
+    }
     if (next.speed !== T.state.speed) this.tourRespeed(T, next.speed);
+    if (next.fixed !== T.state.fixed) {
+      this.tween = null;
+      T.follow = !next.fixed;
+      if (T.follow) this.tourLook(T,true);
+    }
     T.state = next;
     this.armTour();
   }
@@ -709,40 +833,55 @@ export class Viewer {
     const mer = this.atlas.meridians[t.meridian];
     const base = tourPlan(t.meridian, mer?.lines[t.side] ?? [], (i) => this.atlas.byId.get(`${t.meridian}${i}_${t.side}`)?.pos ?? null);
     if (!base || !base.routes.length) return;
-    const surface = base.routes.length;
-    // 脏腑层开着的话，体表走完接着走内行支：从经入体的地方连到它属、络的脏腑
-    const inner = t.side !== 'M' && this.last.layers.organ ? this.innerRoutes(t.meridian, t.side) : [];
-    const plan: TourPlan = { routes: [...base.routes, ...inner], order: base.order };
+    const surface = t.mode === 'inner' ? 0 : base.routes.length;
+    // 只有主动选择完整循行或内行示意才连接脏腑。
+    const inner = (t.mode === 'full' || t.mode === 'inner') && t.side !== 'M' && this.last.layers.organ ? this.innerRoutes(t.meridian, t.side) : [];
+    if (!surface && !inner.length) { queueMicrotask(() => this.onTourEnd()); return; }
+    const plan: TourPlan = { routes: [...base.routes.slice(0, surface), ...inner], order: surface ? base.order : [] };
+    if (this.body.skinMesh && this.body.garment) this.surface ??= new Surface(this.body.skinMesh, this.body.garment);
     const color = new THREE.Color(merByCode.get(t.meridian)?.color ?? '#ffffff');
     const W = Math.round(this.width * this.dpr), H = Math.round(this.height * this.dpr);
     this.tourDisp = [];
     this.tourLines = plan.routes.map((r, ri) => {
       // 遮挡件下面的采样点，皮肤显示时用挪到遮挡件表面上的那个位置。内行支在身体里，没有这一说
-      const moved: (Vec3 | null)[] = ri < surface ? r.src.map((s) => {
+      let moved: (Vec3 | null)[] = ri < surface ? r.src.map((s) => {
         if (!s) return null;
         const row = this.atlas.lift.lines[t.meridian]?.[t.side]?.[s[0]]?.find((x) => x[0] === s[1]);
         return row ? [row[1], row[2], row[3]] : null;
       }) : [];
+      if (ri < surface && this.surface) {
+        const prepared = this.surface.prepare(t.meridian + ':' + t.side + ':' + ri, r, moved);
+        plan.routes[ri] = r = prepared.route;
+        moved = prepared.display;
+      }
       this.tourDisp.push(r.pts.map((p, k) => moved[k] ?? p));
-      const l = new TourLine(r.pts, moved, color, ri >= surface);
+      const l = new TourLine(r.pts, moved, color, ri >= surface, r.cum);
       l.setResolution(W, H, this.dpr);
       l.setLifted(this.liftOn);
       this.overlayRoot.add(l.line);
       return l;
     });
-    this.orb = makeOrb(color);
+    this.pulseStart = -Infinity;
+    this.orbSolid = true; this.orb = makeOrb(color);
     this.overlayRoot.add(this.orb);
     // 镜头：记下现在在哪儿，循行结束了飞回来。换边、走完了重播也会到这里来，那两次不记，不然记下的是半路上的镜头
     this.tourHome ??= this.tween ? { pos: this.tween.p1.clone(), target: this.tween.q1.clone() } : { pos: this.camera.position.clone(), target: this.controls.target.clone() };
     const T: TourRun = { state: t, plan, surface, cur: -1, passed: new Set(), leg: 0, s: 0, from: 0, to: 0, t0: 0, dur: 0, moving: false, waitCam: false, holdUntil: Infinity, done: false, follow: true, dist: TOUR_DISTANCE, last: performance.now() };
     this.tour = T;
+    this.alignStops();
     this.area = this.areaFor();
-    this.tourStand(T, keep !== undefined && plan.order.includes(keep) ? keep : plan.order[0]);
+    if (!surface) {
+      T.to = plan.routes[0].total; T.moving = T.waitCam = true; T.dur = this.tourDur(T,0,T.to);
+    } else this.tourStand(T, keep !== undefined && plan.order.includes(keep) ? keep : plan.order[0]);
     this.drawTour(T);
     this.syncColors(this.last);
-    this.tourLook(T, true);
+    if (!t.fixed) this.tourLook(T, true);
+    if (surface && this.tween && !t.fixed) {
+      this.pulseStart = this.tween.t0 + this.tween.dur;
+      T.holdUntil = Math.max(T.holdUntil,this.pulseStart + 500/t.speed);
+    }
     // 回调放到微任务里：界面会据此改页面状态，那会把状态再推进来一次，不能在搭到一半的时候进来
-    queueMicrotask(() => { if (this.tour === T) this.onTourArrive(T.cur); });
+    queueMicrotask(() => { if (this.tour === T) { this.onTourArrive(T.cur); this.onPhase(surface ? 0 : 1); } });
     this.armTour();
     this.requestRender();
   }
@@ -763,8 +902,15 @@ export class Viewer {
     for (const l of this.tourLines) { this.overlayRoot.remove(l.line); l.dispose(); }
     this.tourLines = [];
     this.tourDisp = [];
-    if (this.orb) { this.overlayRoot.remove(this.orb); this.orb = null; }
+    if (this.orb) { this.overlayRoot.remove(this.orb);
+      for (const o of this.orb.children) {
+        if (o instanceof THREE.Mesh) { o.geometry.dispose(); o.material.dispose(); }
+        if (o instanceof THREE.Sprite) { o.material.map?.dispose(); o.material.dispose(); }
+      }
+      this.orb = null; }
     this.tour = null;
+    this.onStation?.(0,0,'');
+    this.alignStops();
   }
 
   /** 让光珠直接站到某一站上，不走过去 */
@@ -772,6 +918,7 @@ export class Viewer {
     const leg = T.plan.routes.findIndex((r) => r.stops.some((s) => s.index === index));
     if (leg < 0) return;
     const stop = T.plan.routes[leg].stops.find((s) => s.index === index)!;
+    this.pulseStart = performance.now();
     T.leg = leg; T.s = stop.s; T.cur = index; T.moving = false; T.waitCam = false;
     T.holdUntil = performance.now() + TOUR_HOLD / T.state.speed;
     T.passed = new Set(T.plan.order.slice(0, T.plan.order.indexOf(index) + 1));
@@ -795,20 +942,21 @@ export class Viewer {
     T.to = route.stops[k].s;
     T.dur = this.tourDur(T, T.from, T.to);
     T.moving = true; T.waitCam = jumped; T.t0 = performance.now();
-    T.done = false; T.follow = true;
+    T.done = false; T.follow = true; T.manual = true; T.tail = false; T.pausedAt = undefined; this.onPhase(0);
     this.armTour();
-    if (jumped) { this.drawTour(T); this.tourLook(T, true); }
+    if (jumped) { this.drawTour(T); if (!T.state.fixed) this.tourLook(T, true); }
     this.requestRender();
   }
 
-  /** 这一段走多久（毫秒）：约每秒 330 毫米，再近的站也走上小半秒，再长也不拖过四秒；按倍速加快 */
+  /** 短段保留起停时间，长段以平稳的速度走完。 */
   private tourDur(T: TourRun, from: number, to: number): number {
-    return Math.max(120, THREE.MathUtils.clamp((Math.abs(to - from) / 330) * 1000, 340, 4200) / T.state.speed);
+    const mm = Math.abs(to-from);
+    return Math.max(140, Math.min(4800, 360 + 1000*mm/275) / T.state.speed);
   }
 
   /** 倍速换了：正停着的站剩下的时间、正走着的这一段剩下的路，都按新的快慢接着走，不从头来 */
   private tourRespeed(T: TourRun, speed: number) {
-    const k = T.state.speed / speed, now = performance.now();
+    const k = T.state.speed / speed, now = T.pausedAt ?? performance.now();
     T.holdUntil = now + (T.holdUntil - now) * k;
     T.dur *= k;
     T.t0 = now - (now - T.t0) * k;
@@ -818,10 +966,17 @@ export class Viewer {
   private tourArrive(T: TourRun, now: number) {
     const route = T.plan.routes[T.leg];
     // 内行支走到头了：它没有站，不停，接着看后面还有没有线路
-    if (!route.stops.length) { this.tourAdvance(T, now); return; }
+    if (!route.stops.length || T.tail) {
+      T.tail = false; T.manual = false;
+      if (T.state.playing) this.tourAdvance(T, now);
+      return;
+    }
+    T.manual = false;
+    if (!T.state.playing) T.pausedAt = now;
     let stop = route.stops[0];
     for (const s of route.stops) if (Math.abs(s.s - T.s) < Math.abs(stop.s - T.s)) stop = s;
     T.cur = stop.index;
+    this.pulseStart = now;
     T.holdUntil = now + TOUR_HOLD / T.state.speed;
     T.passed = new Set(T.plan.order.slice(0, T.plan.order.indexOf(stop.index) + 1));
     this.syncColors(this.last);
@@ -840,15 +995,22 @@ export class Viewer {
       T.moving = true; T.waitCam = false; T.t0 = now;
       return true;
     }
+    // 已访问过的终点不会再作为停靠站，但仍需走完回程。
+    if (route.stops.length && T.s < route.total - 0.001) {
+      T.from = T.s; T.to = route.total; T.tail = true;
+      T.dur = this.tourDur(T,T.from,T.to); T.moving = true; T.t0 = now;
+      return true;
+    }
     // 这条线路走完了，换下一条：光珠落到那条线路的起点上，镜头飞过去，到位了再起步
     if (T.leg + 1 < T.plan.routes.length) {
       T.leg++;
+      if (T.leg >= T.surface) { this.onPhase(T.leg - T.surface + 1); this.syncColors(this.last); }
       const next = T.plan.routes[T.leg];
       // 内行支没有站，一口气走到头
       T.from = 0; T.s = 0; T.to = next.stops[0]?.s ?? next.total; T.dur = this.tourDur(T, 0, T.to);
       T.moving = true; T.waitCam = true;
       this.drawTour(T);
-      this.tourLook(T, true);
+      if (!T.state.fixed) this.tourLook(T, true);
       return true;
     }
     // 全走完了
@@ -862,6 +1024,7 @@ export class Viewer {
     const T = this.tour;
     if (!T) return false;
     let more = false;
+    if (!T.state.playing && !T.manual) { this.drawTour(T); return false; }
     if (T.moving) {
       if (T.waitCam && !this.tween) { T.waitCam = false; T.t0 = now; }
       if (!T.waitCam) {
@@ -874,33 +1037,43 @@ export class Viewer {
       more = this.tourAdvance(T, now) || more;
     }
     this.drawTour(T);
-    if (T.follow && !this.tween) more = this.tourFollow(T, now) || more;
+    // 跟随模式由标签的 CSS 动画提示到站。固定镜头仍用有深度测试的光晕，避免隔着身体显示。
+    const elapsed = now - this.pulseStart;
+    if (T.state.fixed && this.orb && !this.reducedMotion.matches && elapsed >= 0 && elapsed < 800 && !T.moving) {
+      const pulse = Math.sin(Math.PI * elapsed / 800);
+      this.orb.children[0].scale.setScalar(42 + 22*pulse);
+      more = true;
+    }
+    if (!T.state.fixed && T.follow && !this.tween) more = this.tourFollow(T, now) || more;
     T.last = now;
     return more;
   }
 
   /** 线亮到哪儿、光珠在哪儿 */
   private drawTour(T: TourRun) {
-    T.plan.routes.forEach((r, i) => this.tourLines[i]?.setProgress(i < T.leg ? 1 : i > T.leg ? 0 : r.total > 0 ? T.s / r.total : 1));
+    T.plan.routes.forEach((r,i) => {
+      const line = this.tourLines[i];
+      if (!line) return;
+      line.line.visible = T.leg < T.surface ? i < T.surface : i === T.leg;
+      const direction = i === T.leg && T.moving && !T.waitCam && !this.reducedMotion.matches
+        ? Math.sign(T.to - T.from) : 0;
+      line.setProgress(i < T.leg ? 1 : i > T.leg ? 0 : r.total > 0 ? T.s / r.total : 1, true, direction);
+    });
     if (this.orb) {
       // 皮肤显示着的时候，遮挡件下面的那一截画在遮挡件表面上，光珠也跟着挪上去
       const route = T.plan.routes[T.leg];
-      this.orb.position.copy(this.tourPoint(this.body.skinShown ? this.tourDisp[T.leg] : route.pts, route, T.s));
+      const pts = this.body.skinShown ? this.tourDisp[T.leg] : route.pts;
+      this.orb.position.fromArray(pointAt({ ...route, pts }, T.s));
+      this.orb.children[0].scale.setScalar(42);
       // 走到内行支上，光珠在脏腑里头：不再被挡，隔着身体也看得见
       const solid = T.leg < T.surface;
       if (solid !== this.orbSolid) {
         this.orbSolid = solid;
-        this.orb.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = solid; m.needsUpdate = true; } });
+        this.orb.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = solid;
+          if (o instanceof THREE.Mesh) { m.transparent = !solid; m.depthWrite = solid; }
+          m.needsUpdate = true; } });
       }
     }
-  }
-
-  /** 线路上弧长 s 处光珠该在的位置：线上那个点，再顺着皮肤的朝向往外抬一点 */
-  private tourPoint(disp: Vec3[], route: TourRoute, s: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const d = pointAt({ ...route, pts: disp }, s);
-    const r = pointAt(route, s);
-    out.set(d[0], d[1], d[2]);
-    return out.addScaledVector(this.tourNormal(this._raw.set(r[0], r[1], r[2])), 9);
   }
 
   /**
@@ -947,14 +1120,42 @@ export class Viewer {
     const quick = Math.min(4, T.state.speed);
     // 滚过轮的话，离光珠多远按滚过之后的算
     T.dist = THREE.MathUtils.clamp(cam.position.distanceTo(target), 180, 3600);
-    const left = target.distanceTo(orb.position);
-    target.lerp(orb.position, 1 - Math.exp(-dt * 7 * quick));
-    const r = pointAt(T.plan.routes[T.leg], T.s);
-    this._want.copy(this.tourLookDir(T, r)).multiplyScalar(0.7).addScaledVector(this.tourDir, 0.5);
-    this._want.y = Math.max(-0.1, this._want.y + 0.16);
-    this.tourDir.lerp(this._want.normalize(), 1 - Math.exp(-dt * 3 * quick)).normalize();
+    const pixel = 2 * T.dist / (cam.projectionMatrix.elements[5] * this.height);
+    const route = T.plan.routes[T.leg];
+    // 朝当前段的前方取景，预看不越过下一站。限制滞后，窄屏和近距离也能看见光珠。
+    const budget = T.dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * Math.min(1, cam.aspect) * 0.34;
+    const aim = this.aim.copy(orb.position);
+    if (T.moving && !T.waitCam && !this.reducedMotion.matches) {
+      const k = THREE.MathUtils.clamp((now - T.t0 + 110 / quick) / T.dur, 0, 1);
+      const ahead = T.from + (T.to - T.from) * ease(k);
+      const pts = this.body.skinShown ? this.tourDisp[T.leg] : route.pts;
+      aim.fromArray(pointAt({ ...route, pts }, ahead)).sub(orb.position)
+        .clampLength(0, budget).add(orb.position);
+    }
+    // 到站后只追到一个 CSS 像素内，避免惯性更新为亚像素变化反复重画。
+    target.lerp(aim, 1 - Math.exp(-dt * (T.moving ? 8 : 14) * quick));
+    if (!T.moving && target.distanceToSquared(orb.position) <= pixel * pixel) target.copy(orb.position);
+    target.sub(orb.position).clampLength(0, budget).add(orb.position);
+    if (this.surface && this.body.skinShown && T.leg < T.surface) {
+      const planned = this.surface.direction(route,T.s,
+        p => this.tourNormal(this._raw.fromArray(p)));
+      const safe = this.surface.view(orb.position,planned,T.dist);
+      // 视线允许时限制角速度。转弯时跟随速度与播放倍速同步。
+      const angle = this.tourDir.angleTo(safe);
+      const limit = dt * 3.5 * quick;
+      if (angle > limit && !this.reducedMotion.matches) {
+        const turn = new THREE.Quaternion().setFromUnitVectors(this.tourDir,safe);
+        const gradual = this.tourDir.clone().applyQuaternion(new THREE.Quaternion().slerp(turn,limit/angle));
+        if (!this.surface.blocked(orb.position,gradual,T.dist)) this.tourDir.copy(gradual);
+        else this.tourDir.copy(safe);
+      } else this.tourDir.copy(safe);
+      this.surface.fitTarget(orb.position, target, this.tourDir, T.dist);
+    } else {
+      this._want.copy(this.tourLookDir(T, pointAt(route, T.s)));
+      this.tourDir.lerp(this._want,1 - Math.exp(-dt * 4 * quick)).normalize();
+    }
     cam.position.copy(target).addScaledVector(this.tourDir, T.dist);
-    return T.moving || left > 0.8;
+    return T.moving || target.distanceToSquared(orb.position) > pixel * pixel;
   }
 
   /** 把镜头挪到光珠跟前，顺着的方向和跟随时用的是同一个 */
@@ -967,6 +1168,10 @@ export class Viewer {
     if (cur.lengthSq() > 1) this.tourDir.addScaledVector(cur.normalize(), 0.35);
     this.tourDir.y = Math.max(-0.1, this.tourDir.y + 0.16);
     this.tourDir.normalize();
+    if (this.surface && this.body.skinShown && T.leg < T.surface)
+      this.tourDir.copy(this.surface.view(orb.position,
+        this.surface.direction(T.plan.routes[T.leg],T.s,
+          p => this.tourNormal(this._raw.fromArray(p))),T.dist));
     this.flyTo(orb.position.clone(), orb.position.clone().addScaledVector(this.tourDir, T.dist), animate);
   }
 
@@ -983,8 +1188,9 @@ export class Viewer {
   private tourInterrupt() {
     const T = this.tour;
     if (!T || !this.pointerHeld) return;
+    if (T.state.fixed) return;
     T.follow = false;
-    if (T.state.playing) T.state = { ...T.state, playing: false };
+    T.manual = false;
     this.onTourPause();
   }
 
@@ -1050,30 +1256,69 @@ export class Viewer {
     if (this.innerLines.length) this.requestRender();
   }
 
+  // 展示坐标跟随可见的播放路径，不改动原始穴位数据。
+  private alignStops() {
+    const P = this.points.positions, t = this.tour;
+    const stops = new Map<number,Vec3>();
+    if (t && this.body.skinShown) t.plan.routes.forEach((r,i) => {
+      for (const stop of r.stops) stops.set(stop.index,pointAt({...r,pts:this.tourDisp[i]},stop.s));
+    });
+    this.atlas.points.forEach((p,i) => {
+      const display = t && p.meridian === t.state.meridian && p.side === t.state.side ? stops.get(p.index) : null;
+      P.set(display ?? (this.body.skinShown ? this.atlas.lift.points[p.id] ?? p.pos : p.pos),i*3);
+    });
+    this.points.setPositions(P);
+  }
+
   private updateLift() {
     const on = this.body.skinShown;
     if (on === this.liftOn) return;
     this.liftOn = on;
-    const P = this.points.positions, pts = this.atlas.points;
-    pts.forEach((p, i) => P.set(on ? (this.atlas.lift.points[p.id] ?? p.pos) : p.pos, i * 3));
-    this.points.setPositions(P);
+    this.alignStops();
     this.lines.setLifted(on);
     for (const l of this.tourLines) l.setLifted(on);
   }
 
   // ---------------------------------------------------------------- 镜头
+  private nativeDpr = 1;
+  private readonly control = new QualityControl();
+  private restoreTimer = 0;
+
+  // 切换分辨率不能触发 resize 里的相机重新取景。
+  private updateBuffers() {
+    const dpr = renderScale(this.last.quality,this.nativeDpr,this.control.reduced);
+    this.dpr = dpr;
+    if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width,this.height,false);
+    const {width:w,height:h} = this.canvas;
+    this.studio.setSize(w,h,dpr);
+    this.points.setPixelRatio(dpr);
+    this.lines.setResolution(w,h,dpr);
+    for (const line of [...this.tourLines,...this.innerLines]) line.setResolution(w,h,dpr);
+  }
+
+  private adapt(now: number) {
+    if (this.last.quality !== 'auto') return;
+    const previous = this.control.reduced;
+    this.control.sample(now);
+    if (!previous && this.control.reduced) this.updateBuffers();
+    clearTimeout(this.restoreTimer);
+    this.restoreTimer = window.setTimeout(() => {
+      const reduced = this.control.reduced;
+      this.control.reset();
+      if (reduced) { this.updateBuffers(); this.requestRender(); }
+    }, 450);
+  }
+
   resize(w: number, h: number, dpr = Math.min(window.devicePixelRatio || 1, 2)) {
     w = Math.max(w, 1); h = Math.max(h, 1);
-    this.width = w; this.height = h; this.dpr = dpr;
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / Math.max(h, 1);
+    this.width = w; this.height = h; this.nativeDpr = dpr;
+    this.camera.aspect = w / h;
     this.applyLens();
-    this.studio.setSize(Math.round(w * dpr), Math.round(h * dpr), dpr);
-    this.lines.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
-    for (const l of this.tourLines) l.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
-    for (const l of this.innerLines) l.setResolution(Math.round(w * dpr), Math.round(h * dpr), dpr);
+    this.updateBuffers();
     this.area = this.areaFor();
+    // 仅自动重排未手动操作的周身视角，横竖屏切换时给工具条留出空间。
+    if (this.homeFraming && !this.detailOn && !this.last.autoRotate && !this.last.explode) this.setView('home', false);
     // 单独查看时用户还没动过镜头的话，窗口大小一变就重新取景，目标不会跑到面板底下
     if (this.solo && this.last.solo && !this.soloMoved) this.frameSolo(this.last.solo, this.partOf(this.last), false);
     this.requestRender();
@@ -1105,6 +1350,7 @@ export class Viewer {
       return;
     }
     this.frameBox(HOME_BOX, animate, VIEW_DIR.home.clone(), 0.96);
+    this.homeFraming = true;
   }
 
   /** 把一个球（世界坐标中心加半径）装进画面 */
@@ -1137,6 +1383,7 @@ export class Viewer {
   }
 
   flyTo(target: THREE.Vector3, position: THREE.Vector3, animate = true) {
+    this.homeFraming = false;
     if (!animate || this.reducedMotion.matches) {
       this.tween = null;
       this.controls.target.copy(target); this.camera.position.copy(position); this.controls.update(); this.requestRender(); return;
@@ -1191,8 +1438,9 @@ export class Viewer {
       // 沿着绕目标的弧线走，不从身体里穿过去
       const a = this.tween.p0.clone().sub(this.tween.q0), b = this.tween.p1.clone().sub(this.tween.q1);
       const la = a.length(), lb = b.length();
-      const dir = a.normalize().lerp(b.normalize(), e);
-      if (dir.lengthSq() < 1e-6) dir.copy(b);
+      // 接近正反面切换时，线性插值会在中点瞬间翻转。
+      const rotation = new THREE.Quaternion().setFromUnitVectors(a.normalize(),b.normalize());
+      const dir = a.applyQuaternion(new THREE.Quaternion().slerp(rotation,e));
       this.camera.position.copy(this.controls.target).addScaledVector(dir.normalize(), la + (lb - la) * e);
       if (k >= 1) this.tween = null; else more = true;
     }
@@ -1205,8 +1453,21 @@ export class Viewer {
       this.applyLens();
       if (k >= 1) this.lensTween = null; else more = true;
     }
+    if (this.wxTransition) {
+      const {start,from} = this.wxTransition;
+      const k = Math.min(1,Math.max(0,(now-start)/360));
+      const values = { ...from };
+      for (const w of WX) values[w] = THREE.MathUtils.lerp(from[w],this.last.wuxing[w],1-(1-k)**3);
+      this.shownWx = values;
+      this.syncColors(this.last);
+      if (k < 1) more = true; else this.wxTransition = undefined;
+      this.needs = true;
+    }
     if (this.controls.update()) more = true;
-    if (this.needs || more) this.render();
+    if (this.needs || more || this.tour) {
+      if (more) this.adapt(now);
+      this.render();
+    }
     // 还在动（飞镜头、惯性、自动旋转），或者画的过程中又有谁要求重画：下一帧接着画。下一帧只在这里排
     if (more || this.needs) this.raf = requestAnimationFrame(() => this.frame());
     else this.raf = 0;
@@ -1284,19 +1545,36 @@ export class Viewer {
     const W = this.studio.w, H = this.studio.h;
     this.points.setView(this.camera, { w: W, h: H });
     // 单独查看时镜头凑得很近，遮蔽按毫米算的半径要跟着缩小，不然整个脏腑都是暗的
-    this.studio.render(this.structRoot, this.overlayRoot, this.camera, this.last.effects, this.solo ? 6 : 16);
+    const light = this.last.quality === 'smooth' || this.control.reduced;
+    // 不透明皮肤挡住了脏腑，合成时也要收起底下结构的轮廓、曲率和阴影。
+    const opacity = this.body.skinMesh?.visible ? this.body.skinOpacity : 0;
+    const inner = 1 - THREE.MathUtils.smoothstep(opacity, 0.3, 1);
+    const { ao, cavity, outline } = this.last.effects;
+    const effects = { ao: light ? 0 : ao * inner, cavity: light ? 0 : cavity * inner, outline: outline * inner };
+    this.studio.render(this.structRoot, this.overlayRoot, this.camera, effects, this.solo ? 6 : 16);
     // 画完了告诉界面一声：画面上的名字标签要跟着镜头走
+    if (this.tour) this.onProgress?.(this.pathProgress);
+    if (this.onStation && this.tour && this.orb) {
+      const t = this.tour;
+      const p = this.atlas.byId.get(t.state.meridian+t.cur+'_'+t.state.side);
+      const ndc = this._v3.copy(this.orb.position).project(this.camera);
+      const visible = p && t.follow && !t.moving && !this.tween && t.leg < t.surface && !t.state.fixed && ndc.z < 1;
+      this.onStation((ndc.x+1)*this.width/2, (1-ndc.y)*this.height/2, visible ? p.code+' · '+p.name_zh : '');
+    }
     this.onFrame();
   }
 
   // ---------------------------------------------------------------- 拾取
-  /** (x, y) 处 radius 像素内最近的穴位编号；没有返回 -1 */
+  /** 找离指针最近的可见穴位，radius 是命中半径的额外余量（CSS 像素）。 */
   pickPoint(x: number, y: number, radius = 4): number {
-    const dpr = this.dpr, W = Math.round(this.width * dpr), H = Math.round(this.height * dpr);
-    const s = Math.max(1, Math.round(radius * 2 * dpr));
+    const dpr = this.dpr, W = this.studio.w, H = this.studio.h;
+    // 在较大的小窗中收集通过深度测试的穴位，按圆心到指针的距离选最近一个。
+    const reach = radius + this.points.pickRadius(this.camera.position.distanceTo(this.controls.target));
+    const s = Math.ceil(reach * 2 * dpr);
     const px = Math.round(x * dpr - s / 2), py = Math.round(y * dpr - s / 2);
     if (this.pickRT.width !== s) this.pickRT.setSize(s, s);
     const cam = this.camera;
+    const aspect = cam.aspect;
     cam.setViewOffset(W, H, px, py, s, s);
     this.points.setView(cam, { w: W, h: H }, { w: s, h: s });
     const r = this.renderer;
@@ -1321,17 +1599,22 @@ export class Viewer {
     const buf = new Uint8Array(s * s * 4);
     r.readRenderTargetPixels(this.pickRT, 0, 0, s, s, buf);
     r.setRenderTarget(null);
+    cam.aspect = aspect;
     cam.clearViewOffset();
     for (const [o, v] of hidden) o.visible = v;
     this.applyLens();
-    let best = -1, bd = Infinity;
-    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
-      const o = (j * s + i) * 4; const id = buf[o] + buf[o + 1] * 256;
-      if (!id) continue;
-      const dd = (i - s / 2) ** 2 + (j - s / 2) ** 2;
-      if (dd < bd) { bd = dd; best = id - 1; }
+    let best = -1, bd = reach * reach;
+    const seen = new Set<number>();
+    for (let o = 0; o < buf.length; o += 4) {
+      const id = buf[o] + buf[o + 1] * 256 - 1;
+      if (id < 0 || seen.has(id)) continue;
+      seen.add(id);
+      const center = this.project(this.pointPosition(id));
+      if (!center) continue;
+      const dd = (center.x - x) ** 2 + (center.y - y) ** 2;
+      if (dd < bd) { bd = dd; best = id; }
     }
-    this.requestRender();
+    this.points.setView(cam, { w: W, h: H });
     return best;
   }
 
@@ -1352,8 +1635,13 @@ export class Viewer {
   }
 
   dispose() {
+    this.disposed = true;
+    this.reducedMotion.removeEventListener?.('change', this.onMotionChange);
+    this.matcap?.dispose();
+    clearTimeout(this.restoreTimer);
     cancelAnimationFrame(this.raf);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel',this.onPointerUp);
     this.dropTour();
     for (const l of this.innerLines) l.dispose();
     this.controls.dispose();

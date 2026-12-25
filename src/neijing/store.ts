@@ -1,6 +1,7 @@
 // 页面状态。只有一个状态源；每帧都在变的东西（相机、悬停、粒子）不进这里，留在 Viewer 里。
+import type { Quality } from './core/quality';
 import { create } from 'zustand';
-import { NEUTRAL, type Wx, type WxState } from './core/wuxing';
+import { NEUTRAL, WX, type Wx, type WxState } from './core/wuxing';
 import { LAYERS, type LayerId } from './core/tables';
 import type { SoloTarget } from './core/solo';
 
@@ -26,7 +27,7 @@ export type Selection =
  * i 是已经走到的那一站（穴位序号）；playing 为真才自动往前走；speed 是倍速（档位见 core/tour 的 TOUR_SPEEDS）。
  * 走哪一侧的线由 side 定，任督两脉在中线上。
  */
-export interface TourState { meridian: string; side: 'L' | 'R' | 'M'; i: number; playing: boolean; speed: number }
+export interface TourState { fixed?: boolean; start?: number; mode?: 'surface' | 'full' | 'inner'; phase?: number; meridian: string; side: 'L' | 'R' | 'M'; i: number; playing: boolean; speed: number }
 
 export interface Effects {
   /** 光照贴图；关掉换成普通的灯光，用来对照 */
@@ -40,7 +41,7 @@ export interface Effects {
 }
 // 默认不开光照贴图：渲染对照（neijing.html?lab=A 到 F）里，方向光那一组比光照贴图亮得多、结构也清楚，
 // 光照贴图是从相机正前方打的平光，在这套管线里又暗又糊。留作选项，在右栏“渲染”里可以切换。
-export const DEFAULT_EFFECTS: Effects = { matcap: false, ao: 0.85, cavity: 0.6, outline: 1 };
+export const DEFAULT_EFFECTS: Effects = { matcap: false, ao: 0.64, cavity: 0.38, outline: 0.34 };
 
 /** 打开内层时，皮肤自动降到的不透明度 */
 export const AUTO_SKIN = 0.26;
@@ -50,10 +51,15 @@ export const MUSCLE_OPACITY = 0.35;
 const defaultLayers = () => Object.fromEntries(LAYERS.map((l) => [l.id, l.default])) as Record<LayerId, boolean>;
 
 interface NeijingState {
+  quality: Quality;
+  setQuality: (quality: Quality) => void;
   tab: Tab;
   setTab: (t: Tab) => void;
   /** 手动滑块给的旺衰 */
   manual: WxState;
+  wxSource: Wx | null;
+  demo: Wx | null;
+  setDemo: (w: Wx | null) => void;
   setManual: (w: Wx, v: number) => void;
   resetManual: () => void;
   sel: Selection | null;
@@ -117,28 +123,39 @@ interface NeijingState {
   about: boolean;
   setAbout: (on: boolean) => void;
   /** 窄屏下从侧面拉出来的那一栏：窗口不够宽时，左栏（700 以下）和五行操作台（1120 以下）收起来，按按钮才出来 */
-  drawer: 'explorer' | 'ops' | null;
-  setDrawer: (d: 'explorer' | 'ops' | null) => void;
+  drawer: 'explorer' | 'search' | 'ops' | null;
+  setDrawer: (d: 'explorer' | 'search' | 'ops' | null) => void;
 }
 
 export const useNeijing = create<NeijingState>()((set) => ({
+  quality: 'auto',
+  setQuality: (quality) => set({ quality }),
   tab: 'wuxing',
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => set({ tab, demo: null }),
   manual: { ...NEUTRAL },
-  setManual: (w, v) => set((s) => ({ manual: { ...s.manual, [w]: v } })),
-  resetManual: () => set({ manual: { ...NEUTRAL } }),
+  wxSource: null,
+  demo: null,
+  setDemo: (demo) => set({ demo }),
+  setManual: (w, v) => set(s => {
+    const manual = { ...s.manual, [w]: v };
+    return { manual, wxSource: v !== 50 ? w : WX.find(x => manual[x] !== 50) ?? null, demo: null };
+  }),
+  resetManual: () => set({ manual: { ...NEUTRAL }, wxSource: null, demo: null }),
   sel: null,
   // 选中了东西就把抽屉收起来，好看见画面
-  select: (sel, solo) => set(solo === undefined ? { sel, drawer: null } : { sel, solo, drawer: null }),
+  select: (sel, solo) => set({ sel, drawer: null, demo: null, ...(solo === undefined ? {} : { solo }) }),
   solo: null,
   tour: null,
-  setTour: (tour) => set({ tour }),
+  setTour: (tour) => set({ tour, demo: null }),
   group: null,
   setGroup: (group) => set({ group }),
   hoverMer: null,
   setHoverMer: (hoverMer) => set({ hoverMer }),
   layers: defaultLayers(),
-  setLayerRaw: (id, on) => set((s) => ({ layers: { ...s.layers, [id]: on } })),
+  setLayerRaw: (id, on) => set(s => ({
+    layers: { ...s.layers, [id]: on },
+    demo: id === 'organ' && !on ? null : s.demo,
+  })),
   resetLayers: () => set({ layers: defaultLayers() }),
   skinAuto: true,
   skinOpacity: AUTO_SKIN,
@@ -157,7 +174,7 @@ export const useNeijing = create<NeijingState>()((set) => ({
   lab: null,
   setLab: (lab) => set({ lab }),
   explode: 0,
-  setExplode: (explode) => set({ explode }),
+  setExplode: (explode) => set(s => ({ explode, demo: explode > 0 ? null : s.demo })),
   labels: true,
   setLabels: (labels) => set({ labels }),
   autoRotate: false,

@@ -1,5 +1,5 @@
 // 穴位点：朝向相机的搪瓷圆片。大小跟着约 5 毫米的真实尺寸走，并夹在一个像素范围内，
-// 所以从全身到一只手都看得清。不透明加覆盖锯齿（alpha-to-coverage），画的时候不挑顺序。
+// 所以从全身到一只手都看得清。单采样渲染目标用透明混合平滑边缘，保留深度测试。
 // 第二套材质把穴位编号写进颜色，给显卡拾取用。移植自 Acu361 的 viewer/points.ts，为深底换了描边色。
 import * as THREE from 'three-next';
 
@@ -10,6 +10,7 @@ attribute float iSize;
 attribute float iFlag;
 attribute float iId;
 uniform float uWorld;
+uniform float uPixelRatio;
 uniform float uMinPx;
 uniform float uMaxPx;
 uniform float uProjScale;
@@ -28,9 +29,10 @@ void main() {
   mv.xyz += toCam * uLift;
   vec4 clip = projectionMatrix * mv;
   float w = ortho ? 1.0 : -mv.z;
-  float px = clamp(uWorld * uProjScale / w, uMinPx, uMaxPx) * iSize;
+  float px = clamp(uWorld * uProjScale / w, uMinPx * uPixelRatio, uMaxPx * uPixelRatio) * iSize;
   if (iFlag > 0.5 && iFlag < 1.5) px *= 1.9;
-  if (uPick > 0.5) px = max(px * 1.4, uMinPx * 2.4) * step(0.001, iSize);
+  // 拾取时只写中心附近的编号。整块放大会让邻穴的编号被较近的圆片覆盖。
+  if (uPick > 0.5) px = clamp(px, 3.0 * uPixelRatio, 5.0 * uPixelRatio) * step(0.001, iSize);
   vPx = px;
   vUv = position.xy * 2.0;
   vColor = iColor;
@@ -41,6 +43,7 @@ void main() {
 }`;
 
 const FRAG = /* glsl */ `
+uniform float uPixelRatio;
 uniform vec3 uRim;
 uniform vec3 uInk;
 uniform vec3 uRing;
@@ -64,15 +67,17 @@ void main() {
     bool sel = vFlag > 0.5 && vFlag < 1.5;
     float dotPx = sel ? vPx * 0.56 : vPx;
     float r = sel ? d / 0.56 : d;
-    float raa = 2.4 / max(dotPx, 1.0);
+    float raa = 2.0 / max(dotPx, 1.0);
     float edge = 1.0 - smoothstep(1.0 - raa, 1.0, r);
     // 亮边约占直径的 14%，至少 1 像素
     float rim = 1.0 - clamp(dotPx * 0.14, 0.9, 2.4) * 2.0 / max(dotPx, 1.0);
-    vec3 core = vColor * (1.08 - 0.30 * r * r);
+    vec3 core = vColor * (1.20 - 0.42 * r * r);
     float hl = 1.0 - smoothstep(0.0, 0.42, length(vUv / (sel ? 0.56 : 1.0) - vec2(-0.26, 0.30)));
-    core = mix(core, vec3(1.0), hl * 0.3);
+    core = mix(core, vec3(1.0), hl * 0.48);
     col = mix(core, uRim, smoothstep(rim - raa * 0.6, rim, r));
-    col = mix(col, uInk, smoothstep(1.0 - 1.6 * raa, 1.0 - 0.3 * raa, r) * 0.7);
+    col = mix(col, uInk, smoothstep(1.0 - 1.6 * raa, 1.0 - 0.3 * raa, r) * 0.42);
+    // 远景的小点减少白边，只在选中或放大时保留完整的亮环。
+    if (!sel) col = mix(core, col, smoothstep(3.0,10.0,vPx / uPixelRatio));
     alpha = edge;
     if (sel) {
       float ring = band(d, 0.80, 0.97, aa);
@@ -124,12 +129,12 @@ export class PointCloud {
     geo.instanceCount = this.count;
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 860, 0), 1200);
     const uniforms = {
-      uWorld: { value: style.worldMm }, uMinPx: { value: style.minPx }, uMaxPx: { value: style.maxPx },
+      uPixelRatio: { value: 1 }, uWorld: { value: style.worldMm }, uMinPx: { value: style.minPx }, uMaxPx: { value: style.maxPx },
       uProjScale: { value: 1 }, uPxToNdc: { value: new THREE.Vector2(0.001, 0.001) }, uLift: { value: style.lift }, uPick: { value: 0 },
-      uRim: { value: new THREE.Color('#f4f0e8') }, uInk: { value: new THREE.Color('#0a0a0b') }, uRing: { value: new THREE.Color('#f4f0e8') },
+      uRim: { value: new THREE.Color('#f4f0e8') }, uInk: { value: new THREE.Color('#173238') }, uRing: { value: new THREE.Color('#ffe9ad') },
       uStyle: { value: style.style || 0 },
     };
-    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, alphaToCoverage: true });
+    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true, depthWrite: true });
     this.pickMaterial = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: PICK_FRAG,
       uniforms: { ...uniforms, uPick: { value: 1 } },
@@ -140,6 +145,15 @@ export class PointCloud {
     this.pickMesh = new THREE.Mesh(geo, this.pickMaterial);
     this.pickMesh.frustumCulled = false;
   }
+
+  /** 将当前焦平面上的穴位半径折回 CSS 像素，全身视角也保留可点范围。 */
+  pickRadius(distance: number) {
+    const u = this.material.uniforms;
+    const px = u.uWorld.value * u.uProjScale.value / (2 * distance * u.uPixelRatio.value);
+    return THREE.MathUtils.clamp(px, 7, 10);
+  }
+
+  setPixelRatio(dpr: number) { this.material.uniforms.uPixelRatio.value = dpr; }
 
   /** 每帧：按相机和视口换算像素 */
   setView(camera: THREE.Camera, viewportPx: { w: number; h: number }, ndcPx?: { w: number; h: number }) {

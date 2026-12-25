@@ -1,13 +1,13 @@
 // 左栏，探索人身：七层的开关、皮肤和肌肉的不透明度、结构目录（带搜索）。
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { useNeijing } from '../store';
 import { useLayers } from '../layersStore';
 import { actions, viewerRef } from '../bridge';
 import { describeStructure } from '../catalog';
-import { LAYERS, MERIDIAN, MERIDIANS, pointLabel } from '../core/tables';
+import { HIDDEN_STRUCTURES, type LayerId, LAYERS, MERIDIAN, MERIDIANS, pointLabel } from '../core/tables';
 import { partLabel, shownZangfu } from '../core/solo';
-import { matchCure, searchRecipes } from '../core/find';
+import { matchCure, searchPoints, searchRecipes } from '../core/find';
 import type { Structure } from '../viewer/Body';
 import { LAYER_META } from './layerMeta';
 import { Range, Switch } from './controls';
@@ -87,6 +87,16 @@ export function Row({ tint, text, note, selected = false, onClick }: { tint?: st
 
 function Catalog({ tick }: { tick: number }) {
   const [q, setQ] = useState('');
+  const drawer = useNeijing(s => s.drawer);
+  const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (drawer === 'search') {
+      input.current?.focus({ preventScroll: true });
+      input.current?.select();
+    } else if (!drawer) input.current?.blur();
+  }, [drawer]);
+  useEffect(() => { if (results.current) results.current.scrollTop = 0; }, [q]);
   const layers = useNeijing((s) => s.layers);
   const sel = useNeijing((s) => s.sel);
   const solo = useNeijing((s) => s.solo);
@@ -103,6 +113,43 @@ function Catalog({ tick }: { tick: number }) {
     return out;
   }, [layers, load, tick]);
   const s = q.trim(), low = s.toLowerCase();
+  const [index,setIndex] = useState<Partial<Record<LayerId,string[]>>>({});
+  const [failure,setFailure] = useState('');
+  const request = useRef(0);
+  const searching = !!s;
+  useEffect(() => {
+    if (!searching) return;
+    void import('../assets/data/search.json').then(m => setIndex(m.default))
+      .catch(() => setFailure('跨层目录暂时不可用，仍可搜索已加载结构。'));
+  }, [searching]);
+  const remote = useMemo(() => {
+    if (!low) return [];
+    return LAYERS.flatMap(({id}) => {
+      if (layers[id] && load[id].state === 'ready') return [];
+      return (index[id] ?? []).filter(name => !HIDDEN_STRUCTURES.has(name) &&
+        (zhOf(name)+' '+name).toLowerCase().includes(low)).map(name => ({name,layer:id}));
+    });
+  },[index,low,layers,load,tick]);
+  async function locate(layer: LayerId, name: string) {
+    const v = viewerRef.current;
+    if (!v) return;
+    const id = ++request.current;
+    const selection = useNeijing.getState().sel;
+    setFailure('');
+    try {
+      if (!layers[layer]) actions.setLayer(layer,true);
+      await v.body.load(layer);
+      const state = useNeijing.getState();
+      if (id !== request.current || v !== viewerRef.current || !state.layers[layer] || selection !== state.sel) return;
+      const st = v.body.byLayer[layer].find(item => item.name === name);
+      if (!st) { setFailure('模型中未找到对应结构。'); return; }
+      if (st.extra) state.setExtraOrgans(true);
+      actions.pick(st);
+      if (!state.solo) actions.focusSelection();
+    } catch {
+      if (id === request.current) setFailure('该层加载失败，请点选结果重试。');
+    }
+  }
   const filtered = useMemo(
     () => (s ? list.filter((st) => `${zhOf(st.name)} ${st.name}`.toLowerCase().includes(low)) : list),
     [list, s, low],
@@ -116,7 +163,7 @@ function Catalog({ tick }: { tick: number }) {
     // 按病名找穴：讲义处方，和按各穴的主治找到的（要点的、讲义上常用的排前面，见 core/find）
     const recipes = searchRecipes(s);
     const cure = matchCure(s);
-    const pts = (atlas?.points ?? []).filter((p) => p.side !== 'R' && (p.name_zh.includes(s) || p.code.toLowerCase().startsWith(low) || p.name_pinyin.toLowerCase().startsWith(low))).slice(0, 6);
+    const pts = searchPoints(atlas?.points ?? [], s);
     // 单列出来的几个穴，和卡片上同一个顺序
     const curePts = cure ? cure.codes.slice(0, 5).flatMap((c) => { const p = atlas?.byId.get(`${c}_L`) ?? atlas?.byId.get(`${c}_M`); return p && !pts.includes(p) ? [p] : []; }) : [];
     return { mer, pts, recipes, cure, curePts };
@@ -128,13 +175,21 @@ function Catalog({ tick }: { tick: number }) {
     || ((sel?.kind === 'zangfu' || solo?.kind === 'zangfu') && !!st.zangfu && st.zangfu === (sel?.kind === 'zangfu' ? shownZangfu(sel.id) : focus));
   return (
     <div className="ex-catalog">
-      <div className="ex-sub"><span>结构目录</span><span className="mono">{s ? filtered.length + extraN : list.length}</span></div>
+      <div className="ex-sub"><span>结构目录</span><span className="mono">{s ? filtered.length + extraN + remote.length : list.length}</span></div>
       <label className="ex-search">
         <Search size={15} />
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索肝、股骨、合谷、失眠…" aria-label="搜索结构、穴位、经、症状" />
-        {q && <button type="button" aria-label="清除搜索" onClick={() => setQ('')}><X size={13} /></button>}
+        <input ref={input} type="search" enterKeyHint="search" autoComplete="off"
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); useNeijing.getState().setDrawer(null); }
+            if (e.key === 'Enter' && s) {
+              const first = results.current?.querySelector<HTMLButtonElement>('.row');
+              if (first) { e.preventDefault(); e.currentTarget.blur(); first.click(); }
+            }
+          }} value={q} onChange={(e) => { request.current++; setFailure(''); setQ(e.target.value); }} placeholder="穴名、拼音、ST36、结构…" aria-label="搜索结构、穴位、经、症状" />
+        {q && <button type="button" aria-label="清除搜索" onClick={() => { request.current++; setFailure(''); setQ(''); }}><X size={13} /></button>}
       </label>
-      <div className="ex-list">
+      <div className="ex-list" ref={results}>
         {extra && (extra.mer.length > 0 || extra.pts.length > 0 || extra.recipes.length > 0 || extra.cure) && (
           <div className="ex-group">
             {/* 按病名找穴：先是讲义处方（有出处），再是按主治找到的那一组 */}
@@ -142,15 +197,19 @@ function Catalog({ tick }: { tick: number }) {
             {extra.cure && <Row key="cure" tint="var(--primary)" text={`主治有「${extra.cure.term}」的穴`} note={`${extra.cure.codes.length} 个`} selected={sel?.kind === 'group' && sel.q === `m:${extra.cure.term}`} onClick={() => actions.selectGroup(`m:${extra.cure!.term}`)} />}
             {/* 点了之后搜索词留着：结果列表不散，选中的那一项还看得到 */}
             {extra.mer.map((m) => <Row key={'m' + m.code} tint={m.color} text={m.zh} note={m.code} selected={sel?.kind === 'meridian' && sel.id === m.code} onClick={() => actions.selectMeridian(m.code)} />)}
-            {extra.pts.map((p) => <Row key={'p' + p.id} tint={MERIDIAN.get(p.meridian)?.color} text={p.name_zh} note={pointLabel(p.meridian, p.index)} selected={sel?.kind === 'point' && sel.id === p.id} onClick={() => actions.selectPoint(p.id, true)} />)}
+            {extra.pts.map((p) => <Row key={'p' + p.id} tint={MERIDIAN.get(p.meridian)?.color} text={p.name_zh} note={p.code + " · " + pointLabel(p.meridian, p.index)} selected={sel?.kind === 'point' && sel.id === p.id} onClick={() => actions.selectPoint(p.id, true)} />)}
             {extra.curePts.map((p) => <Row key={'c' + p.id} tint={MERIDIAN.get(p.meridian)?.color} text={p.name_zh} note={`主治有${extra.cure!.term}`} selected={sel?.kind === 'point' && sel.id === p.id} onClick={() => actions.selectPoint(p.id, true)} />)}
           </div>
         )}
+        {failure && <p role="status" className="ex-empty">{failure}</p>}
+        {remote.slice(0,LIST_MAX).map(({layer,name}) =>
+          <Row key={layer+name} tint={LAYER_META[layer].tint} text={zhOf(name)}
+            note={LAYER_META[layer].zh} onClick={() => void locate(layer,name)} />)}
         {filtered.slice(0, LIST_MAX).map((st) => (
-          <Row key={st.index} tint={LAYER_META[st.layer].tint} text={zhOf(st.name)} selected={isSel(st)} onClick={() => actions.pick(st)} />
+          <Row key={st.index} tint={LAYER_META[st.layer].tint} text={zhOf(st.name)} selected={isSel(st)} onClick={() => s ? void locate(st.layer,st.name) : actions.pick(st)} />
         ))}
         {/* 只搜到穴位或经的时候不算落空，上面已经列出来了 */}
-        {!filtered.length && !extraN && <p className="ex-empty">{list.length ? '没有找到，试试中文名或英文名。' : '打开上面的一层，开始探索。'}</p>}
+        {!remote.length && !filtered.length && !extraN && <p className="ex-empty">{list.length ? '没有找到，试试中文名或英文名。' : '打开上面的一层，开始探索。'}</p>}
         {filtered.length > LIST_MAX && <p className="ex-more">显示前 {LIST_MAX} 项 · 搜索可以找到全部</p>}
       </div>
     </div>
@@ -158,16 +217,37 @@ function Catalog({ tick }: { tick: number }) {
 }
 
 export function Explorer({ tick }: { tick: number }) {
+  const search = useNeijing(s => s.drawer === 'search');
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport, el = panel.current;
+    if (!search || !viewport || !el) return;
+    const sync = () => {
+      el.style.setProperty('--keyboard-height', viewport.height + 'px');
+      el.style.setProperty('--keyboard-top', viewport.offsetTop + 'px');
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+    };
+  }, [search]);
   return (
-    <aside className="explorer" aria-label="探索人身">
+    <aside ref={panel} className="explorer" aria-label="探索人身">
       <div className="sec-head"><span>探索人身</span><span className="mono code">EXPLORER</span>
         <button type="button" className="icon-button drawer-close" aria-label="收起图层" onClick={() => useNeijing.getState().setDrawer(null)}><X size={16} /></button>
+      </div>
+      <div className="ex-tabs">
+        <button type="button" aria-pressed={!search} onClick={() => useNeijing.getState().setDrawer('explorer')}>图层</button>
+        <button type="button" aria-pressed={search} onClick={() => useNeijing.getState().setDrawer('search')}>查穴与结构</button>
       </div>
       <div className="ex-intro">
         <h1>从整体，<br />到每一处细节。</h1>
         <p>点击结构，查看名称、部位与功能。</p>
       </div>
-      <Systems />
+      <div className="layer-settings"><Systems /></div>
       <Catalog tick={tick} />
       <div className="ex-foot"><i className="dot" />开放解剖模型<span>Z-ANATOMY · ACU361</span></div>
     </aside>

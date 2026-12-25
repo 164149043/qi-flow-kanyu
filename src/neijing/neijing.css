@@ -28,7 +28,7 @@
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--background); color: var(--foreground); font: 14px/1.5 var(--sans); overflow: hidden; -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
-button { cursor: pointer; background: none; border: 0; padding: 0; transition: background .18s, color .18s, opacity .18s, border-color .18s; }
+button { touch-action: manipulation; cursor: pointer; background: none; border: 0; padding: 0; transition: background .18s, color .18s, opacity .18s, border-color .18s; }
 button:disabled { cursor: default; opacity: .4; }
 button:focus-visible, input:focus-visible, [role="button"]:focus-visible, a:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 a { color: inherit; text-decoration: none; }
@@ -142,8 +142,8 @@ a { color: inherit; text-decoration: none; }
 .wx-ring text { paint-order: stroke; stroke-linejoin: round; }
 .wx-sheng line { stroke: rgba(235, 238, 235, 0.4); stroke-width: 1.4; }
 .wx-sheng polygon { fill: rgba(235, 238, 235, 0.5); }
-.wx-sheng.on line { stroke: rgba(235, 238, 235, 0.75); stroke-width: 1.9; }
-.wx-sheng.on polygon { fill: rgba(235, 238, 235, 0.85); }
+.wx-sheng .on line { stroke: rgba(235, 238, 235, 0.75); stroke-width: 1.9; }
+.wx-sheng .on polygon { fill: rgba(235, 238, 235, 0.85); }
 .wx-ke line { stroke: rgba(235, 238, 235, 0.32); stroke-width: 1.2; stroke-dasharray: 4 3; }
 .wx-ke line.on { stroke: #e8705f; stroke-width: 1.6; stroke-dasharray: 5 4; }
 .wx-node { cursor: pointer; outline: none; }
@@ -351,8 +351,6 @@ a { color: inherit; text-decoration: none; }
 /* 经卡里的内行支：一条一句，好几条的之间隔开 */
 .dt-inner + .dt-inner { margin-top: 6px; }
 /* 循行卡：名号底下的进度条，和最底下一排控制 */
-.dt-progress { height: 3px; margin: 16px 0 0; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.dt-progress i { display: block; height: 100%; border-radius: 2px; transition: width .45s ease; }
 .dt-foot.tour { grid-template-columns: repeat(5, 1fr); }
 .dt-foot.tour button { flex-direction: column; gap: 1px; padding: 7px 4px 6px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.04); color: #a7bdbe; font-size: 11.5px; }
 .dt-foot.tour button:hover:not(:disabled) { color: var(--foreground); border-color: var(--border-hot); }
@@ -383,9 +381,9 @@ a { color: inherit; text-decoration: none; }
 .stage-pill.tour small { font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); }
 .stage-pill.tour .pill-btn { display: flex; align-items: center; justify-content: center; min-width: 30px; }
 .stage-pill.tour .pill-btn:disabled { opacity: .35; cursor: default; }
-/* 窄屏上循行卡高一些：要留出读资料的正文。镜头会把光珠让到卡片上面那块画面里（见 Viewer 的 TOUR_BOTTOM_RATIO）。
+/* 窄屏上循行卡单独占用一块区域。
    卡片里本来就有一整排控制，画面上的循行条是重复的，窄屏上不显示 */
-@media (max-width: 700px) {
+@media (max-width: 900px), (max-height: 600px) {
   .studio.touring .detail { max-height: 62dvh; }
   .stage-pill.tour { display: none; }
 }
@@ -443,7 +441,7 @@ a { color: inherit; text-decoration: none; }
   .stage-spec { display: none; }
   .wx-row { grid-template-columns: 10px 44px 1fr 62px; gap: 8px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1120px), (max-height: 600px) {
   .workspace { grid-template-columns: 236px minmax(0, 1fr); }
   /* 摆不下三栏了：五行操作台收成右边的抽屉，舞台右上角的“五行”按钮把它拉出来（盖过顶栏） */
   .ops { position: fixed; z-index: 30; top: 0; right: 0; bottom: 0; width: 292px; max-width: 92vw; padding-top: 18px; transform: translateX(103%); transition: transform .25s ease-out; box-shadow: -16px 0 50px rgba(0, 0, 0, 0.45); }
@@ -466,17 +464,17 @@ a { color: inherit; text-decoration: none; }
   .stage-axis, .stage-pill { bottom: 160px; }
   .detail { top: 88px; max-height: calc(100% - 240px); }
 }
-@media (max-width: 700px) {
-  .studio { min-height: 560px; }
+@media (max-width: 900px), (max-height: 600px) {
+  .studio { min-height: 0; }
   .topbar { height: 56px; padding: 0 14px; }
   .brand-text small, .stage-badge { display: none; }
   .quiet-button { padding: 7px 10px; font-size: 12px; }
   /* 只剩舞台一栏，左栏也收成左边的抽屉 */
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .explorer { position: fixed; z-index: 30; top: 0; left: 0; bottom: 0; width: min(300px, 86vw); padding: 18px 18px 0; transform: translateX(-103%); transition: transform .25s ease-out; box-shadow: 16px 0 50px rgba(0, 0, 0, 0.45); }
-  .studio.drawer-explorer .explorer { transform: none; }
+  .studio:is(.drawer-explorer,.drawer-search) .explorer { transform: none; visibility:visible }
   .explorer .drawer-close { display: grid; }
-  .drawer-btn.layers { display: flex; }
+  .drawer-btn.layers, .drawer-btn.search { display: flex; }
   .ops { width: min(320px, 92vw); }
   /* 详情卡贴在底下，画面不横着挪 */
   .stage { --pill-shift: 0px; }
@@ -485,8 +483,8 @@ a { color: inherit; text-decoration: none; }
   .stage-presets { top: 62px; left: 16px; transform: none; }
   .stage-presets button { min-width: 0; padding: 0 10px; }
   .stage-drawers { top: 14px; right: 12px; }
-  /* 贴在拆解条和横过来的视角工具上面，最高占画面高度的 46%。取景让位的数字在 core/solo.ts（DETAIL_BOTTOM），改这里要一起改 */
-  .detail { top: auto; bottom: 150px; left: 10px; right: 10px; width: auto; max-width: none; max-height: 46dvh; }
+
+
   .dt-head { padding: 14px 16px 0; }
   .dt-body { padding: 0 16px; }
   .dt-foot { padding: 12px 16px 14px; }
@@ -508,4 +506,159 @@ a { color: inherit; text-decoration: none; }
   .about { width: min(400px, 100vw); padding: 22px 18px; }
 }@media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.tour-expand { display: none; }
+.studio.touring .stage-dock, .studio.touring .stage-foot { display: none; }
+@media (max-width: 900px), (max-height: 600px) {
+  .studio.touring :is(.stage-tools,.stage-head,.stage-presets,.stage-axis,.stage-drawers) { display:none }
+
+  .touring .dt-head { position:relative; padding: 6px 14px 0 }
+  .touring .dt-title { display:inline; font-size:18px }
+  .touring .dt-tag { margin:0 0 0 10px }
+  .touring .dt-title small, .touring .dt-head:has(.tour-expand[aria-expanded=false]) + .dt-body { display:none }
+  .touring .dt-foot { padding:8px 12px }
+  .touring .tour-expand { display:block; position:absolute; top:6px; right:54px; padding:5px; color:var(--primary); font-size:13px }
+}
+.tour-seek { display:flex; align-items:center; gap:12px; margin:6px 0 }
+.tour-seek input { flex:1; min-width:0; cursor:pointer; height:26px }
+.tour-seek button { color:var(--primary); font-size:12px; padding:6px }
+
+.dt-foot.tour button.on { color:#162123 }
+.stage-retry { position:absolute; z-index:10; left:50%; top:16%; transform:translateX(-50%); background:var(--card); border:1px solid var(--border); border-radius:8px; padding:10px 14px; font-size:13px }
+.stage-retry button,.stage-error button { margin-left:10px; color:var(--primary) }
+
+@media (max-width: 900px), (max-height: 600px) {
+  .stage:has(.stage-pill.solo) :is(.stage-head,.stage-presets) { display:none }
+  .stage-pill.solo { top:12px; max-width:calc(100% - 24px) }
+  .stage:has(.stage-pill.solo) .stage-drawers { display:none }
+}
+
+.tour-station {
+  position:absolute; top:0; left:0; z-index:3; pointer-events:none;
+  padding:5px 11px; border-radius:5px; border:1px solid #e6f3cf50;
+  color:#f3f5df; background:#102726ed; font-size:12px; letter-spacing:1px;
+  box-shadow:0 3px 12px #07131440; white-space:nowrap;
+}
+.tour-station::after { content:''; position:absolute; left:50%; top:100%; height:14px; width:1px; background:#f4f4cfad }
+@media (prefers-reduced-motion:no-preference) {
+  .tour-station:not([hidden]) { animation:station-in .18s ease-out }
+  .tour-station:not([hidden])::before {
+    content:''; position:absolute; top:calc(100% + 30px); left:50%;
+    width:30px; height:30px; border:2px solid var(--station-color); border-radius:50%;
+    box-shadow:0 0 8px var(--station-color), inset 0 0 5px var(--station-color);
+    animation:station-pulse .68s ease-out both;
+  }
+  @keyframes station-pulse {
+    from { transform:translate(-50%,-50%) scale(.65); opacity:.92 }
+    to { transform:translate(-50%,-50%) scale(1.95); opacity:0 }
+  }
+  @keyframes station-in { from {opacity:0} to {opacity:1} }
+}
+
+.top-actions, .quality-control { display:flex; align-items:center; gap:10px }
+.quality-control { color:#b8c9c6; gap:6px; padding:0 9px; height:34px; border:1px solid var(--border); border-radius:7px }
+.quality-control select { font:inherit; font-size:12px; color:inherit; background:#0e1417; border:0; cursor:pointer; height:100% }
+.quality-control:focus-within { border-color:var(--primary) }
+@media (max-width:380px) {
+  .brand-text em, .top-actions .quiet-button span { display:none }
+  .top-actions { gap:6px }
+}
+
+.wx-node.origin .wx-arc { stroke-width: 3 }
+.wx-sheng .flow line { stroke:#d5ef99; stroke-width:2; stroke-dasharray:12 3 }
+.wx-sheng .flow polygon { fill:#d5ef99 }
+.wx-ke line.flow { stroke:#ef967e; stroke-width:1.8; stroke-dasharray:4 4 }
+@keyframes wx-flow { to { stroke-dashoffset:-120 } }
+@media (prefers-reduced-motion:no-preference) {
+  .wx-ke line.flow, .wx-sheng .flow line { animation:wx-flow 5s linear infinite }
+  .wx-arc { transition:stroke-dasharray .32s ease-out }
+}
+.wx-foot .mini { min-height:30px }
+.wx-foot .mini:first-child { border-color:#d5ef9944; color:var(--primary) }
+.demo .stage-dock, .demo .stage-foot { display:none }
+.demo-player {
+  position:absolute; left:50%; transform:translateX(-50%); z-index:7; bottom:20px;
+  width:min(390px,calc(100% - 24px)); display:flex; align-items:center;
+  justify-content:space-between; padding:12px 16px; background:#101f22f5;
+  border:1px solid #91b4aa42; border-radius:10px; font-size:13px;
+}
+.demo-player small { display:block; color:var(--muted-foreground); margin-bottom:5px; letter-spacing:1px }
+.demo-player button { color:var(--primary); min-height:32px; white-space:nowrap }
+@media (max-width:380px) {
+  .demo-player { padding:10px; font-size:12px }
+}
+
+
+/* 小屏使用独立的画布与详情区，卡片高度变化时由 ResizeObserver 同步镜头。 */
+.layer-settings { display:contents }
+.ex-tabs,.dt-fold { display:none }
+@media (max-width: 900px), (max-height: 600px) {
+  .studio { min-height:0 }
+  .drawer-search .explorer { top:var(--keyboard-top,0px); height:var(--keyboard-height,100dvh); bottom:auto }
+  .explorer { visibility:hidden; padding: max(10px,env(safe-area-inset-top)) 16px max(8px,env(safe-area-inset-bottom)) }
+  .explorer .sec-head { flex:none; min-height:36px }
+  .explorer .ex-intro,.explorer .ex-foot,.explorer .ex-catalog,.drawer-search .layer-settings { display:none }
+  .drawer-search .ex-catalog { display:flex }
+  .ex-tabs { display:flex; gap:4px; flex:none; margin:8px 0 12px; background:#0d171b; border-radius:8px; padding:4px }
+  .ex-tabs button { flex:1; min-height:36px; border-radius:5px; font-size:14px; color:#a6baba }
+  .ex-tabs [aria-pressed=true] { background:#25393b; color:var(--primary) }
+  .layer-settings { display:block; overflow-y:auto; overscroll-behavior:contain; min-height:0 }
+  .ex-row { height:42px; margin:0 }
+  .ex-search { height:44px }
+  .ex-search input { font-size:16px }
+  .ex-search button,.drawer-close { width:36px; height:36px }
+  .ex-list { overscroll-behavior:contain }
+  .ex-list .row { min-height:44px }
+  .stage { display:flex; flex-direction:column; min-height:0; min-width:0 }
+  .stage-canvas { position:relative; flex:1 1 0; min-width:0; min-height:0; width:100%; height:auto; user-select:none; -webkit-touch-callout:none }
+  .stage .detail { position:relative; inset:auto; width:auto; max-width:none; flex:0 1 auto; min-height:0; margin:0 8px max(8px,env(safe-area-inset-bottom)); max-height:48%; background:#142227 }
+  .studio.touring .stage .detail { max-height:65% }
+  .stage-head,.stage-foot,.stage:has(.detail) :is(.stage-presets,.stage-dock,.stage-pill) { display:none }
+  .stage-drawers { top:8px; right:10px; gap:6px }
+  .drawer-btn { height:38px; padding:0 10px }
+  .drawer-btn.search { color:var(--primary) }
+  .stage-presets { top:52px; left:10px }
+  .stage-presets button { height:31px }
+  .stage-tools { left:8px; right:8px; bottom:calc(94px + env(safe-area-inset-bottom)); gap:0; padding:3px; width:auto; max-width:420px; margin:auto }
+  .stage-tools button { flex:1; min-width:0; height:38px }
+  .stage-tools > span { margin:5px 1px }
+  .stage-dock { bottom:max(8px,env(safe-area-inset-bottom)); left:8px; right:8px }
+  .stage:has(.detail) .stage-tools { top:50px; bottom:auto }
+  .stage:has(.detail) .stage-drawers { top:6px }
+  .dt-head { position:relative; padding:9px 12px 0 }
+  .dt-eyebrow { min-height:32px; margin:0; letter-spacing:1px }
+  .dt-eyebrow .icon-button { width:36px; height:36px }
+  .dt-title { display:inline; font-size:19px; line-height:1.5; overflow-wrap:anywhere }
+  .dt-title small { display:inline; margin-left:8px }
+  .dt-tag { margin:0 0 0 8px }
+  .dt-tone { margin:5px 0 0 }
+  .dt-body { overscroll-behavior:contain; padding:0 12px }
+  .dt-sec { margin-top:10px; padding-top:8px }
+  .dt-foot { padding:8px 12px }
+  .dt-foot button { min-height:40px }
+  .studio:not(.touring) .dt-fold { display:block; position:absolute; top:9px; right:54px; min-height:36px; color:var(--primary); font-size:13px; padding:0 6px }
+  .studio:not(.touring) .detail-in:has(.dt-fold[aria-expanded=false]) :is(.dt-body,.dt-foot,.dt-tone,.dt-tag,.dt-title small,.dt-eyebrow span) { display:none }
+  .studio:not(.touring) .dt-head:has(.dt-fold[aria-expanded=false]) { padding:10px 152px 10px 14px; min-height:54px }
+  .studio:not(.touring) .dt-head:has(.dt-fold[aria-expanded=false]) .dt-eyebrow { position:absolute; right:12px; top:9px }
+  .studio:not(.touring) .stage:has(.detail) .dt-head { overflow-y:auto; max-height:50% }
+  .stage .detail-in { overflow-y:auto }
+  .stage .detail-in > .dt-body { flex:1 1 auto }
+}
+@media (min-width:540px) and (max-height:600px) {
+  .topbar { height:44px; padding:0 12px }
+  .brand-mark { height:32px; width:28px }
+  .stage { flex-direction:row }
+  .stage-canvas { width:auto; height:100% }
+  .stage .detail,.studio.touring .stage .detail { width:min(43vw,340px); flex:none; max-height:none; margin:6px max(8px,env(safe-area-inset-right)) 6px 0 }
+  .stage-presets { top:8px }
+  .stage-tools { bottom:6px; left:8px; right:auto; width:min(52vw,370px) }
+  .stage-dock { width:40%; left:auto; bottom:6px; height:68px; gap:4px; padding:6px 10px }
+  .stage:has(.detail) .stage-tools { top:auto; bottom:6px; width:min(50vw,380px) }
+  .stage:has(.detail) .stage-drawers { right:auto; left:8px }
+  .dt-head { padding-top:4px }
+  .studio.touring .stage .detail { align-self:flex-start; max-height:calc(100% - 12px) }
+  .studio.touring .stage .detail:has(.tour-expand[aria-expanded=true]) { align-self:stretch }
+  .studio:not(.touring) .stage .detail:has(.dt-fold[aria-expanded=false]) { position:absolute; width:min(52vw,340px); top:0; right:0; bottom:auto }
+  .demo .stage-tools { display:none }
 }

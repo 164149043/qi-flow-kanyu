@@ -2,7 +2,7 @@
 // 选中了东西，右边浮出详情。Viewer 在这里创建一次，之后页面状态每次变化都推给它；指针事件（点选、悬停）也在这里接。
 // 每帧都在变的悬停状态不进 React，直接改提示框。
 import { useEffect, useRef, useState } from 'react';
-import { Box, Compass, Expand, Layers3, Maximize2, Minus, Pause, Play, Plus, Rotate3d, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react';
+import { Box, Compass, Expand, Layers3, Maximize2, Minus, Pause, Play, Plus, Rotate3d, RotateCcw, Search, SkipBack, SkipForward, X } from 'lucide-react';
 import { loadAtlas } from '../assets';
 import { describeStructure, loadCatalog } from '../catalog';
 import { loadPointInfo } from '../pointInfo';
@@ -17,16 +17,23 @@ import { WX_COLOR } from '../palette';
 import { Viewer } from '../viewer/Viewer';
 import { LAYER_META } from './layerMeta';
 import { Range, Switch } from './controls';
+import { DemoPlayer } from './OpsPanel';
 import { Detail } from './Detail';
 
 interface Status { phase: 'loading' | 'ready' | 'error'; progress: number; msg?: string }
 const zhOf = (name: string) => describeStructure(name)?.zh ?? null;
 
-interface Props { onReady?: (v: Viewer) => void; onError?: () => void; /** 对照模式：只要画布，不要界面 */ bare?: boolean }
+interface Props { onData?: () => void; onReady?: (v: Viewer) => void; onError?: () => void; /** 对照模式：只要画布，不要界面 */ bare?: boolean }
 
-export function Stage({ onReady, onError, bare = false }: Props) {
+export function Stage({ onData, onReady, onError, bare = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stationRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
+  const [missing,setMissing] = useState<string[]>([]);
+  const retryData = useRef<() => void>(() => {});
+  const layers = useNeijing(s => s.layers);
+  const load = useLayers(s => s.load);
+  const failed = LAYER_IDS.filter(id => layers[id] && load[id].state === 'error');
   const [status, setStatus] = useState<Status>({ phase: 'loading', progress: 0 });
   // Viewer 建好了以后变一次，靠着它刷新的那几个部件（名字标签、可见结构的数目）跟着重来
   const [viewerUp, setUpViewer] = useState(0);
@@ -39,12 +46,13 @@ export function Stage({ onReady, onError, bare = false }: Props) {
     let v: Viewer | null = null;
     let dead = false;
     let ro: ResizeObserver | null = null;
-    const narrow = matchMedia('(max-width: 700px)');
+    const narrow = matchMedia('(max-width: 900px), (max-height: 600px)');
     const syncLayout = () => {
       if (!v) return;
       // 取景让开顶上的预设条和底下的拆解条（窄屏的拆解条矮一些）；右边那一条（详情卡）由 Viewer 按详情卡开没开自己加
-      v.setInsets({ top: narrow.matches ? 60 : 36, bottom: narrow.matches ? 100 : 138 });
-      v.setDetailSide(narrow.matches ? 'bottom' : 'right');
+      const short = window.innerHeight <= 600 && window.innerWidth >= 540;
+      v.setInsets(narrow.matches ? { top: short ? 46 : 72, bottom: short ? 50 : 136 } : { top: 36, bottom: 138 });
+      v.setDetailSide(narrow.matches ? 'inline' : 'right');
     };
 
     const tip = (text: string, x: number, y: number) => {
@@ -55,13 +63,30 @@ export function Stage({ onReady, onError, bare = false }: Props) {
     const hideTip = () => { const el = tipRef.current; if (el) el.hidden = true; };
 
     const resize = () => {
-      const host = canvasRef.current?.parentElement; if (!host || !v) return;
+      const host = canvasRef.current; if (!host || !v) return;
+      if (!bare) syncLayout();
       v.resize(host.clientWidth, host.clientHeight);
     };
 
     (async () => {
       try {
-        const [atlas] = await Promise.all([loadAtlas(), loadCatalog(), loadPointInfo()]);
+        const optional = [
+          { name: '结构说明', load: loadCatalog },
+          { name: '穴位资料', load: loadPointInfo },
+        ];
+        const fetchExtra = (items: typeof optional) => {
+          setMissing([]);
+          const retry: typeof optional = [];
+          for (const item of items) void item.load().then(() => {
+            if (!dead) onData?.();
+          }).catch(() => {
+            if (dead) return;
+            retry.push(item);
+            setMissing(retry.map(x => x.name));
+          });
+          retryData.current = () => fetchExtra(retry);
+        };
+        const atlas = await loadAtlas();
         if (dead || !canvasRef.current) return;
         v = new Viewer(canvasRef.current, atlas, sceneStateOf(useNeijing.getState()));
         viewerRef.current = v;
@@ -69,21 +94,35 @@ export function Stage({ onReady, onError, bare = false }: Props) {
         // 循行：走到了哪一站、走完了、被用户的拖动打断，都回到页面状态里来。每一站停多久是 Viewer 里的定数
         const syncTour = (patch: Partial<TourState>) => { const t = useNeijing.getState().tour; if (t) useNeijing.getState().setTour({ ...t, ...patch }); };
         v.onTourArrive = (i) => { const t = useNeijing.getState().tour; if (t && t.i !== i) useNeijing.getState().setTour({ ...t, i }); };
+        v.onStation = (x,y,label) => {
+          const el = stationRef.current;
+          if (!el) return;
+          el.hidden = !label;
+          if (!label) return;
+          if (el.textContent !== label) {
+            el.textContent = label;
+            const code = useNeijing.getState().tour?.meridian;
+            el.style.setProperty('--station-color', (code && MERIDIAN.get(code)?.color) || '#e6f3cf');
+          }
+          el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)-29}px) translate(-50%,-100%)`;
+        };
+        v.onPhase = (phase) => syncTour({ phase });
         v.onTourEnd = () => { if (useNeijing.getState().tour?.playing) syncTour({ playing: false }); };
         v.onTourPause = () => { if (useNeijing.getState().tour?.playing) syncTour({ playing: false }); };
         v.onLayer = (id, f, state) => {
+          if (dead) return;
           useLayers.getState().setLoad(id, { state, f });
           if (state === 'loading') setStatus((s) => ({ ...s, phase: 'loading', progress: 0.05 + f * 0.9 }));
-          else if (state === 'error') { setStatus({ phase: 'error', progress: 0, msg: `${LAYER_META[id].zh}层加载失败` }); onError?.(); }
+          else if (state === 'error') { setOpened(true); onError?.(); }
           else if (state === 'ready') {
             // 要开的层都到齐了才算就绪
             const want = LAYER_IDS.filter((k) => useNeijing.getState().layers[k]);
             if (want.every((k) => useLayers.getState().load[k].state === 'ready')) { setStatus({ phase: 'ready', progress: 1 }); setOpened(true); }
           }
         };
-        void v.loadMatcap();
-        const host = canvasRef.current.parentElement!;
-        // 窗口拉窄、拉宽跨过 700 像素时，详情卡从贴在右边换成贴在底下（拆解条也变矮），取景让出的地方跟着换
+        fetchExtra(optional);
+        const host = canvasRef.current;
+        // 手机端画布与详情分区，观察画布实际大小，折叠卡片时同步调整投影。
         if (!bare) { narrow.addEventListener('change', syncLayout); syncLayout(); }
         ro = new ResizeObserver(resize); ro.observe(host);
         resize();
@@ -101,7 +140,8 @@ export function Stage({ onReady, onError, bare = false }: Props) {
 
     // ---- 指针
     const canvas = canvasRef.current!;
-    let down: { x: number; y: number; t: number; long: boolean } | null = null;
+    const fingers = new Set<number>();
+    let down: { id: number; x: number; y: number; t: number; moved: boolean; long: boolean } | null = null;
     let pending: { x: number; y: number } | null = null;
     let queued = 0;
     let lastStruct = 0;
@@ -109,10 +149,14 @@ export function Stage({ onReady, onError, bare = false }: Props) {
     let press = 0;
     const cancelPress = () => { if (press) { clearTimeout(press); press = 0; } };
     const onDown = (e: PointerEvent) => {
-      down = { x: e.clientX, y: e.clientY, t: performance.now(), long: false };
+      fingers.add(e.pointerId);
+      pending = null;
+      cancelPress();
+      if (fingers.size > 1 || !e.isPrimary || e.button !== 0) { down = null; return; }
+      down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false, long: false };
       hideTip(); v?.setHoverPoint(-1); v?.setHoverStructure(null);
       const at = down;
-      cancelPress();
+      if (useNeijing.getState().tour) return;
       press = window.setTimeout(() => {
         press = 0;
         if (down !== at || !v) return;
@@ -123,22 +167,23 @@ export function Stage({ onReady, onError, bare = false }: Props) {
       }, 450);
     };
     const onUp = (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      if (!down || down.id !== e.pointerId || !v) return;
       cancelPress();
-      if (!down || !v) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t;
-      const held = down.long;
+      const held = down.long || down.moved;
       down = null;
       // 长按已经找过穴了，松手不再当点击
       if (held || e.target !== canvas || moved > 6 || dt > 600) return;
+      if (e.pointerType === 'touch' && useNeijing.getState().tour) return;
       if (useNeijing.getState().autoRotate) useNeijing.getState().setAutoRotate(false);
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       // 单独查看时不拾穴位：pickPoint 不管穴位显不显示都会去找，点器官旁边的空白可能碰到一个看不见的穴位，镜头就被带走了。
       // 点空白也不动：单独查看的画面九成是空白，转视角时手一抖就算点击。
       if (v.solo) { const st = v.pickStructure(x, y); if (st) actions.selectStructure(st); return; }
-      // 穴位比结构优先（穴位开关关着，或者单独查看、拆解的时候不找穴位）。这里的半径是“圆点之外还容许多偏几像素”，圆点沾到这个小方块的边就算命中，
-      // 实际吸附范围是它加上圆点自己的半径。胸腹部穴位很密，余量给大了点脏腑十有八九被穴位截走
-      const id = v.pointsHidden ? -1 : v.pickPoint(x, y, 3);
+      // 单指轻触比鼠标更难瞄准，在同一批可见穴位中就近选取。
+      const id = v.pointsHidden ? -1 : v.pickPoint(x, y, e.pointerType === 'touch' ? 6 : 3);
       if (id >= 0) { actions.selectPoint(v.atlas.points[id].id, true); return; }
       const st = v.pickStructure(x, y);
       if (st) actions.selectStructure(st); else actions.clear();
@@ -146,7 +191,11 @@ export function Stage({ onReady, onError, bare = false }: Props) {
     const onMove = (e: PointerEvent) => {
       if (!v) return;
       // 按着的时候动了手：是在拖动旋转，不算长按
-      if (down) { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) cancelPress(); return; }
+      if (down && down.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
+        down.moved = true;
+        cancelPress();
+      }
+      if (fingers.size || e.pointerType === 'touch') return;
       const r = canvas.getBoundingClientRect();
       pending = { x: e.clientX - r.left, y: e.clientY - r.top };
       if (queued) return;
@@ -184,8 +233,10 @@ export function Stage({ onReady, onError, bare = false }: Props) {
       if (s.about) { if (e.key === 'Escape') s.setAbout(false); return; }
       // 侧面的抽屉开着也一样
       if (s.drawer) { if (e.key === 'Escape') s.setDrawer(null); return; }
+      if (s.demo && e.key === 'Escape') { s.setDemo(null); return; }
       // 循行里：空格播放暂停，左右键上一站下一站，上下键调倍速，Esc 结束循行。别的键先不管：镜头正跟着光珠走，按视角键会把它拽走
       if (s.tour) {
+        if (e.key !== 'Escape' && (t.tagName === 'INPUT' || (e.key === ' ' && t.closest('button')))) return;
         if (e.key === ' ') { actions.tourPlaying(!s.tour.playing); e.preventDefault(); }
         else if (e.key === 'ArrowLeft') { actions.tourStep(-1); e.preventDefault(); }
         else if (e.key === 'ArrowRight') { actions.tourStep(1); e.preventDefault(); }
@@ -203,6 +254,9 @@ export function Stage({ onReady, onError, bare = false }: Props) {
     window.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerleave', onLeave);
+    const cancelPointer = () => { fingers.clear(); down = null; onLeave(); };
+    window.addEventListener('pointercancel', cancelPointer);
+    window.addEventListener('blur', cancelPointer);
     window.addEventListener('keydown', onKey);
 
     return () => {
@@ -212,6 +266,8 @@ export function Stage({ onReady, onError, bare = false }: Props) {
       window.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerleave', onLeave);
+      window.removeEventListener('pointercancel', cancelPointer);
+      window.removeEventListener('blur', cancelPointer);
       window.removeEventListener('keydown', onKey);
       v?.dispose(); viewerRef.current = null;
     };
@@ -230,10 +286,12 @@ export function Stage({ onReady, onError, bare = false }: Props) {
           <Presets />
           <Tools />
           <Labels up={viewerUp} />
+          <div className="tour-station" ref={stationRef} aria-hidden="true" hidden />
           <div className="stage-axis"><span>Y ↑</span><span>← X · Z ↗</span></div>
           <StageFoot up={viewerUp} tick={yielded} />
           <Pill />
           <Dock />
+          <DemoPlayer />
           <Detail />
         </>
       )}
@@ -244,7 +302,15 @@ export function Stage({ onReady, onError, bare = false }: Props) {
           <p>正在加载人身{status.progress > 0.08 ? ` ${Math.round(status.progress * 100)}%` : ''}</p>
         </div>
       )}
-      {status.phase === 'error' && <div className="stage-error" role="alert">人身没能加载出来：{status.msg}</div>}
+      {status.phase === 'error' && <div className="stage-error" role="alert">人身没能加载出来：{status.msg}
+        <button onClick={() => location.reload()}>重新加载</button></div>}
+      {(failed.length > 0 || missing.length > 0) && <div className="stage-retry" role="status">
+        {[...failed.map(id => LAYER_META[id].zh),...missing].join('、')}加载失败
+        <button type="button" onClick={() => {
+          if (missing.length) retryData.current();
+          for (const id of failed) void viewerRef.current?.body.load(id).catch(() => {});
+        }}>重试</button>
+      </div>}
     </div>
   );
 }
@@ -266,11 +332,29 @@ function Presets() {
 // ---------------------------------------------------------------- 窄屏：把收起来的两栏拉出来
 /** 窗口不够宽的时候左栏和五行操作台收成了侧面抽屉，这两个按钮把它们拉出来。宽屏下不显示 */
 function DrawerButtons() {
-  const open = (d: 'explorer' | 'ops') => useNeijing.getState().setDrawer(d);
+  // 拖动后浏览器可能省略下一次 click。正常点击优先，只有没有收到 click 才补开抽屉。
+  const pending = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(pending.current), []);
+  const trigger = (drawer: 'explorer' | 'search' | 'ops') => {
+    const open = () => {
+      clearTimeout(pending.current);
+      if (!useNeijing.getState().drawer) useNeijing.getState().setDrawer(drawer);
+    };
+    return {
+      onClick: open,
+      onPointerUp(e: React.PointerEvent<HTMLButtonElement>) {
+        if (e.pointerType !== 'touch' || !e.isPrimary) return;
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        clearTimeout(pending.current);
+        if (e.currentTarget.contains(hit)) pending.current = window.setTimeout(open, 120);
+      },
+    };
+  };
   return (
     <div className="stage-drawers">
-      <button type="button" className="drawer-btn layers" aria-label="打开图层与结构" onClick={() => open('explorer')}><Layers3 size={15} /><span>图层</span></button>
-      <button type="button" className="drawer-btn wuxing" aria-label="打开五行操作台" onClick={() => open('ops')}><Compass size={15} /><span>五行</span></button>
+      <button type="button" className="drawer-btn search" aria-label="搜索穴位与结构" {...trigger('search')}><Search size={15} />查穴</button>
+      <button type="button" className="drawer-btn layers" aria-label="打开图层与结构" {...trigger('explorer')}><Layers3 size={15} /><span>图层</span></button>
+      <button type="button" className="drawer-btn wuxing" aria-label="打开五行操作台" {...trigger('ops')}><Compass size={15} /><span>五行</span></button>
     </div>
   );
 }
@@ -295,9 +379,10 @@ function Tools() {
 
 // ---------------------------------------------------------------- 名字标签
 /** 钉在哪几个结构上：匹配结构名的正则，和它的中文名。层没加载的时候不显示 */
-const ANCHORS: [RegExp, string][] = [
-  [/^frontal bone$/i, '额骨'], [/^humerus\.r$/i, '肱骨 · 右'], [/^body of sternum$/i, '胸骨体'], [/^left ventricle$/i, '左心室'],
-  [/^liver$/i, '肝'], [/^stomach$/i, '胃'], [/^femur\.l$/i, '股骨 · 左'], [/^tibia\.r$/i, '胫骨 · 右'],
+const ANCHORS: [RegExp, string, ('front' | 'back')?][] = [
+  [/^frontal bone$/i, '额骨', 'front'], [/^humerus\.r$/i, '肱骨 · 右'], [/^body of sternum$/i, '胸骨体', 'front'], [/^left ventricle$/i, '左心室', 'front'],
+  [/^liver$/i, '肝', 'front'], [/^stomach$/i, '胃', 'front'],
+  [/^kidney\.l$/i, '左肾', 'back'], [/^kidney\.r$/i, '右肾', 'back'], [/^femur\.l$/i, '股骨 · 左'], [/^tibia\.r$/i, '胫骨 · 右'],
 ];
 function Labels({ up }: { up: number }) {
   const on = useNeijing((s) => s.labels && s.solo === null && s.explode < 82);
@@ -315,14 +400,18 @@ function Labels({ up }: { up: number }) {
       if (!v || !on || near) { hide(); return; }
       const W = v.width, H = v.height;
       const taken: { x: number; y: number }[] = [];
-      ANCHORS.forEach(([re], i) => {
+      const facing = (v.camera.position.z - v.controls.target.z) / v.camera.position.distanceTo(v.controls.target);
+      ANCHORS.forEach(([re, , side], i) => {
         const btn = buttons[i]; if (!btn) return;
+        if ((side === 'front' && facing < 0.34) || (side === 'back' && facing > -0.45)) {
+          btn.hidden = true; return;
+        }
         const st = v.body.structures.find((s) => re.test(s.name));
-        if (!st || !st.mesh.visible || !v.body.layers.get(st.layer)!.group.visible) { btn.hidden = true; return; }
+        if (!st || !st.mesh.visible || !v.body.layers.get(st.layer)!.group.visible || (v.body.skinMesh?.visible && v.body.skinOpacity > 0.94)) { btn.hidden = true; return; }
         const at = v.project(st.center.clone().add(st.pivot.position));
         if (!at) { btn.hidden = true; return; }
-        // 标签挂在这一结构的旁边：结构在身体左侧（+x）的往右挂，其余往左
-        const x = at.x + (st.center.x > 20 ? 60 : -60);
+        // 沿投影位置向外排，转到背面时左右自动交换。
+        const x = at.x + (at.x > W / 2 ? 85 : -85);
         // 快顶到预设条的（额骨）往下贴着它挂：额骨有巴掌大，标签还在骨头身上
         const y = Math.max(at.y, 118);
         if (at.y < 60 || x < 58 || x > W - 58 || at.y > H - 192 || taken.some((o) => Math.abs(o.x - x) < 124 && Math.abs(o.y - y) < 34)) { btn.hidden = true; return; }
@@ -389,7 +478,7 @@ function Pill() {
     // 选中的是主体里的一个部件
     const part = sel?.kind === 'structure' && solo.kind !== 'structure' ? partLabel(sel.name, zhOf(sel.name)) : null;
     return (
-      <div className="stage-pill" role="status">
+      <div className="stage-pill solo" role="status">
         <i style={{ background: color }} /><strong>{root}</strong>
         {part && <><span className="sep">·</span><strong className="part">{part}</strong><button type="button" className="pill-btn" onClick={actions.exitSolo}>回到{root}</button></>}
         <button type="button" className="pill-btn primary" onClick={actions.backToBody}>返回全身</button>
@@ -405,10 +494,10 @@ function Pill() {
     return (
       <div className="stage-pill tour" role="status">
         <i style={{ background: m?.color }} /><strong>{m?.zh ?? tour.meridian}</strong><span className="sep">循行</span>
-        {p && <><strong className="part">{p.name_zh}</strong><small>{p.code}</small></>}
-        <button type="button" className="pill-btn" aria-label="上一站" title="上一站 (←)" disabled={prog <= 0} onClick={() => actions.tourStep(-1)}><SkipBack size={14} /></button>
+        {tour.phase ? <strong className="part">内行示意</strong> : p && <><strong className="part">{p.name_zh}</strong><small>{p.code}</small></>}
+        <button type="button" className="pill-btn" aria-label="上一站" title="上一站 (←)" disabled={!!tour.phase || prog <= 0} onClick={() => actions.tourStep(-1)}><SkipBack size={14} /></button>
         <button type="button" className="pill-btn primary" aria-label={tour.playing ? '暂停' : '播放'} title={tour.playing ? '暂停 (空格)' : '播放 (空格)'} onClick={() => actions.tourPlaying(!tour.playing)}>{tour.playing ? <Pause size={14} /> : <Play size={14} />}</button>
-        <button type="button" className="pill-btn" aria-label="下一站" title="下一站 (→)" disabled={prog >= 1} onClick={() => actions.tourStep(1)}><SkipForward size={14} /></button>
+        <button type="button" className="pill-btn" aria-label="下一站" title="下一站 (→)" disabled={!!tour.phase || prog >= 1} onClick={() => actions.tourStep(1)}><SkipForward size={14} /></button>
         <button type="button" className="pill-btn speed" aria-label={`倍速 ${tour.speed} 倍，点一下换一档`} title="倍速 (↑ ↓)" onClick={() => actions.tourSpeed(1, true)}>{tour.speed}×</button>
         <button type="button" className="icon-button" aria-label="结束循行" title="结束循行 (Esc)" onClick={actions.stopTour}><X size={14} /></button>
       </div>
