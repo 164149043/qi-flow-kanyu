@@ -1,3 +1,4 @@
+import { floorView } from './floors.js';
 import { sample, isItem } from './schema.js';
 import { ROOM_TYPES } from '../kanyu/core/fengshui/geju.js';
 const prefix = 'kanyu:plan:';
@@ -11,11 +12,12 @@ export function listPlans(storage) {
       if (key.startsWith(prefix)) ids.push(key.slice(prefix.length));
     }
   return ids.map((id) => {
-    let state;
+    let state, snapshot;
     try {
-      state = JSON.parse(storage?.getItem(planKey(id)) || 'null');
+      snapshot = storage?.getItem(planKey(id));
+      state = JSON.parse(snapshot || 'null');
     } catch {}
-    return { id, name: state?.name || defaultNames[id] || '未命名方案', state };
+    return { id, name: state?.name || defaultNames[id] || '未命名方案', state, snapshot };
   });
 }
 export function uniqueName(plans, name) {
@@ -31,7 +33,12 @@ export function imageOf(id, state) {
 }
 export function releaseImage(storage, key) {
   if (!key || (key !== 'kanyu:image' && !key.startsWith('kanyu:img:'))) return;
-  if (!listPlans(storage).some((p) => imageOf(p.id, p.state) === key)) storage.removeItem(key);
+  if (
+    !listPlans(storage).some(
+      (p) => imageOf(p.id, p.state) === key || p.state?.floors?.some((f) => f.imageKey === key),
+    )
+  )
+    storage.removeItem(key);
 }
 function legacyObjects(state) {
   return [
@@ -51,6 +58,18 @@ export function availablePlans(storage) {
   for (const row of rows) {
     if (row.id === 'demo' && !row.state)
       row.state = { objects: sample(), doorDir: 180, buildYear: 2010, rotation: 0, size: 1 };
+    if (row.state?.floors) {
+      row.building = row.state;
+      try {
+        row.state = floorView(row.building);
+      } catch {
+        // 单份异常楼层资料不能影响其他图纸，也不允许用空白图将其覆盖。
+        row.state = null;
+        row.snapshot = undefined;
+        row.building = undefined;
+        continue;
+      }
+    }
     if (row.state && !row.state.objects) row.state.objects = legacyObjects(row.state);
     // 只补全未编辑的旧版示例，用户主动清空家具的方案保持原样。
     if (
@@ -62,4 +81,16 @@ export function availablePlans(storage) {
     }
   }
   return rows;
+}
+
+// 比较打开时读取的原文，兼容尚未携带修订号的旧标签和删除操作。
+export function saveIfCurrent(storage, id, snapshot, state) {
+  const key = planKey(id);
+  const previous = snapshot && JSON.parse(snapshot);
+  const next = JSON.stringify({ ...state, revision: newId() });
+  if (storage.getItem(key) !== snapshot) return null;
+  if (previous?.revision && JSON.stringify({ ...state, revision: previous.revision }) === snapshot)
+    return snapshot;
+  storage.setItem(key, next);
+  return next;
 }

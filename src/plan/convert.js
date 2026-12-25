@@ -1,3 +1,4 @@
+import {floorView} from './floors.js';
 import { ROOM_TYPES } from '../kanyu/core/fengshui/geju.js';
 import { edges, openingSpan, isOpening, isItem, normalize, doorSwingSide } from './schema.js';
 import { traceCells } from './grid.js';
@@ -5,11 +6,11 @@ import { traceCells } from './grid.js';
 // 未校尺时使用编辑器模板的家具尺度（床长 80 单位约 2 m），不将盘面大小当作建筑比例。
 const templateScale = 40;
 export function convertPlan(record, { W, H, cell }) {
-  const state = record?.state;
+  const state = floorView(record?.building ?? record?.state, record?.floorId);
   const objects = state?.objects;
   if (!Array.isArray(objects)) throw Error('这份方案还没有图纸。');
   const walls = objects
-    .filter((o) => o.type === 'wall' || (o.type !== 'pen' && o.w > 0))
+    .filter((o) => (o.type === 'wall' && !o.virtual) || (o.type !== 'pen' && o.w > 0))
     .flatMap((o) => edges(o).map((line) => ({ line, thickness: o.thickness || 5 })));
   if (!walls.length) throw Error('请先在堪舆中画出房间或墙体。底图和手绘笔迹不能直接生成墙。');
   const units = state.unitsPerMeter ?? templateScale;
