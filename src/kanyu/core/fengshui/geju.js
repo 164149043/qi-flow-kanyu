@@ -17,6 +17,9 @@ export const ROOM_TYPES = {
   study: { name: '书房', mark: '书', col: '#3aa860', elem: '木' },
   balcony: { name: '阳台', mark: '台', col: '#1fa89a', elem: '木' },
   living: { name: '客厅', mark: '厅', col: '#d09818', elem: '土' },
+  dining: { name: '餐厅', mark: '餐', col: '#b38144', elem: null },
+  foyer: { name: '玄关', mark: '玄', col: '#647b86', elem: null },
+  corridor: { name: '走廊', mark: '廊', col: '#708d99', elem: null },
   storage: { name: '储物间', mark: '储', col: '#7888a0', elem: '金' },
 };
 
@@ -99,9 +102,11 @@ function judgePalace(room, bazhai, yearFx, gong) {
   const reasons = [];
 
   // ① 五行生克（宫位五行 vs 房间五行）
-  const rel = elemRelation(PALACE_ELEM[gong], room.elem);
-  pts += rel.pts;
-  reasons.push(rel.desc);
+  if (room.elem) {
+    const rel = elemRelation(PALACE_ELEM[gong], room.elem);
+    pts += rel.pts;
+    reasons.push(rel.desc);
+  }
 
   // ② 八宅星（中宫跳过）：凶位宜厨/卫/储（以凶压凶），吉位宜居
   if (gong !== '中') {

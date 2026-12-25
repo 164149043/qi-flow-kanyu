@@ -91,6 +91,17 @@ export function createEditor(stage, refresh, getType, getUnits = () => 40, warn 
     syncRooms(ed);
     return true;
   }
+  ed.toggleDivider = () => {
+    const wall = ed.selected;
+    if (wall?.type !== 'wall') return;
+    if (!wall.virtual && ed.objects.some((o) => isOpening(o) && binding([wall], o))) {
+      warn('请先移走墙上的门窗');
+      return;
+    }
+    ed.change(() => {
+      wall.virtual = !wall.virtual;
+    });
+  };
   ed.remove = () => {
     if (ed.selected?.rings) {
       ed.change(() => (ed.selected.type = 'unassigned'));
@@ -119,13 +130,16 @@ export function createEditor(stage, refresh, getType, getUnits = () => 40, warn 
   };
   function snap(p, e, opening = false) {
     if (!ed.snap || e.altKey) return p;
-    const seg = drag.segments,
-      range = 9 / stage.scale;
+    const seg = opening
+        ? ed.objects.filter((o) => !o.virtual && (o.w || o.type === 'wall')).flatMap(edges)
+        : drag.segments,
+      range = (ed.tool === 'divider' ? 14 : 9) / stage.scale;
     const nearest = (!opening && closest(p, seg, range, true)) || closest(p, seg, range);
     if (nearest) return nearest;
     if (opening) {
       const thick = ed.objects.filter(
-        (o) => o.type === 'wall' && o.thickness > range * 2 && closest(p, edges(o), o.thickness / 2),
+        (o) =>
+          !o.virtual && o.type === 'wall' && o.thickness > range * 2 && closest(p, edges(o), o.thickness / 2),
       );
       if (thick.length) return closest(p, thick.flatMap(edges), Infinity);
     }
@@ -152,7 +166,7 @@ export function createEditor(stage, refresh, getType, getUnits = () => 40, warn 
   stage.onDraw = {
     down(e) {
       const p = point(e),
-        tool = ed.tool;
+        tool = ed.tool === 'divider' ? 'wall' : ed.tool;
       const old = ed.selected;
       // 共用角点先交给当前选区，避免相邻房间抢走缩放手柄。
       const handle =
@@ -225,6 +239,7 @@ export function createEditor(stage, refresh, getType, getUnits = () => 40, warn 
           o.span = Math.min(1280, Math.max(1, (getUnits() || 40) * (tool === 'entry' ? 1 : 0.85)));
           o.reverseSwing = true;
         }
+        if (ed.tool === 'divider') o.virtual = true;
         ed.objects.push(o);
         ed.selected = o;
       }

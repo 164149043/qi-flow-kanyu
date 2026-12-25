@@ -217,7 +217,16 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
   c.lineCap = 'butt';
   for (const o of objects) {
     c.lineWidth = o.thickness || (o.type === 'pen' ? 2 : 5);
-    if (!o.rings) strokeWalls(o);
+    if (o.virtual) {
+      if (editing || o === selected) {
+        c.save();
+        c.setLineDash([6/scale,4/scale]);
+        c.strokeStyle = '#177e89';
+        c.lineWidth = 1.8/scale;
+        line(c,o.x,o.y,o.x2,o.y2);
+        c.restore();
+      }
+    } else if (!o.rings) strokeWalls(o);
   }
   if (selected && !isItem(selected) && !isOpening(selected)) {
     c.save();
@@ -226,7 +235,9 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
     c.fillStyle = '#1e987421';
     if (selected.w)
       c.fillRect(selected.x - selected.w / 2, selected.y - selected.h / 2, selected.w, selected.h);
+    if (selected.virtual) c.setLineDash([6/scale,4/scale]);
     strokeWalls(selected);
+    c.setLineDash([]);
     if (!selected.rings && !edges(selected).length) c.strokeRect(selected.x - 17, selected.y - 17, 34, 34);
     if (editing && (selected.w || selected.type === 'wall')) {
       for (const [x, y] of selected.w

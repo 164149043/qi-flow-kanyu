@@ -1,3 +1,5 @@
+import { freeEnds } from '../src/kanyu/editor/model.js';
+import { binding } from '../src/kanyu/editor/constraints.js';
 import { expect, it } from 'vitest';
 import { createEditor } from '../src/kanyu/editor/editor.js';
 import { areaOf } from '../src/kanyu/editor/geometry.js';
@@ -105,4 +107,31 @@ it('交点穿过门窗时转换失败且保留图纸', () => {
   const { ed } = setup(objects);
   expect(ed.convertRooms()).toBe(false);
   expect(ed.objects).toEqual(objects);
+});
+
+it('拆墙保留用途，虚线不分隔炁流、不绑定门窗，可撤销', () => {
+  const { ed } = setup(rooms());
+  ed.convertRooms();
+  const wall = ed.objects.find((o) => o.x === 100 && o.x2 === 100);
+  ed.selected = wall;
+  ed.toggleDivider();
+  expect(wall.virtual).toBe(true);
+  expect(
+    faces(ed)
+      .map((o) => o.type)
+      .sort(),
+  ).toEqual(['kitchen', 'living']);
+  expect(roomRegions(plan(ed).solid, grid.W, grid.H)).toHaveLength(1);
+  expect(binding(ed.objects, { type: 'door', x: 100, y: 50, angle: 90 })).toBeNull();
+  expect(freeEnds(ed.objects)).toHaveLength(0);
+  ed.undo();
+  expect(roomRegions(plan(ed).solid, grid.W, grid.H)).toHaveLength(2);
+});
+it('自由墙端检查排除虚线和已连接的 T 形端点', () => {
+  const objects = [
+    { type: 'wall', x: 0, y: 0, x2: 0, y2: 100 },
+    { type: 'wall', x: 0, y: 20, x2: 60, y2: 20 },
+    { type: 'wall', virtual: true, x: 60, y: 0, x2: 60, y2: 30 },
+  ];
+  expect(freeEnds(objects)).toHaveLength(3);
 });

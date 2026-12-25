@@ -12,7 +12,8 @@ export const labels = {
   window: '窗户',
   pen: '笔迹',
 };
-export const title = (o) => ROOM_TYPES[o.type]?.name || furniture[o.type]?.name || labels[o.type];
+export const title = (o) =>
+  o.virtual ? '功能分区线' : ROOM_TYPES[o.type]?.name || furniture[o.type]?.name || labels[o.type];
 export function project({ x, y }, center, rotation, scale = 1) {
   const a = x - center.x,
     b = y - center.y,
@@ -26,7 +27,9 @@ export function roomRings(o) {
   return [];
 }
 export function furnitureReport(objects, center, rotation, scale, radius, bazhai, yearFx) {
-  const regions = objects.filter((o) => o.w || o.rings).map((o) => ({ name: title(o), rings: roomRings(o) }));
+  const regions = objects
+    .filter((o) => o.w || o.rings)
+    .map((o) => ({ name: title(o), rings: roomRings(o), derived: !!o.rings }));
   return analyzeItems(
     objects,
     regions,
@@ -139,4 +142,16 @@ export function bounds(objects) {
     w = Math.max(...xs) - l,
     h = Math.max(...ys) - t;
   return { x: l + w / 2, y: t + h / 2, w, h };
+}
+
+// 独立隔墙可以有自由端点，仅作提示，不强制补墙。
+export function freeEnds(objects) {
+  const segments = objects.filter((o) => !o.virtual && (o.type === 'wall' || o.w)).flatMap(edges);
+  const ends = [];
+  segments.forEach((edge, i) => {
+    for (const [x, y] of [edge.slice(0, 2), edge.slice(2)]) {
+      if (!segments.some((other, j) => i !== j && closest({ x, y }, [other], 1e-5))) ends.push({ x, y });
+    }
+  });
+  return ends;
 }

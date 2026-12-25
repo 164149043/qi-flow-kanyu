@@ -171,7 +171,7 @@ function roomsHTML(rooms, bazhai, yearFx, innerR) {
     const j = judgeRoom(r, bazhai, yearFx, innerR);
     const col = j.basePts >= 0 ? C.ji : C.xiong;
     return `<div class="detail-db" style="border-left-color:${rt.col};">
-      <div class="db-h"><b style="color:${rt.col};">${rt.name}</b><span class="db-m">五行${rt.elem} · ${j.gong}宫·${dir(j.gong)}</span><b style="float:right;color:${col};">${j.basePts > 0 ? '+' : ''}${j.basePts.toFixed(1)}</b></div>
+      <div class="db-h"><b style="color:${rt.col};">${rt.name}</b><span class="db-m">${rt.elem ? '五行' + rt.elem + ' · ' : ''}${j.gong}宫·${dir(j.gong)}</span><b style="float:right;color:${col};">${j.basePts > 0 ? '+' : ''}${j.basePts.toFixed(1)}</b></div>
       <div class="db-m">${j.baseReasons.map((s) => `· ${s}`).join('；')}<br>流年提示 · ${j.annualReasons.join('；') || '无额外提示'}</div>
     </div>`;
   }).join('');

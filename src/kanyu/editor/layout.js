@@ -171,7 +171,7 @@ export function checkLayout(objects, units = null) {
     stoves = of('stove');
   const bathrooms = of('bathroom').filter((o) => roomRings(o).length);
   const walls = objects
-    .filter((o) => o.type === 'wall' || o.w)
+    .filter((o) => (o.type === 'wall' && !o.virtual) || o.w)
     .flatMap(edges)
     .map(([a, b, c, d]) => [
       [a, b],

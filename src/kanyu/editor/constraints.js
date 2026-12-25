@@ -17,6 +17,7 @@ function hosts(objects) {
 export function binding(objects, opening) {
   if (opening.detached) return null;
   for (const h of hosts(objects)) {
+    if (h.o.virtual) continue;
     const t = offset(h.line, opening);
     const diff = ((opening.angle - angle(h.line)) * Math.PI) / 180;
     if (t !== null && Math.abs(Math.sin(diff)) < eps) return { ...h, t, flip: Math.cos(diff) < 0 };
@@ -102,6 +103,7 @@ export function beginEdit(objects, target, detach = false) {
     .map((item) => {
       const links = [];
       for (const h of all) {
+        if (h.o.virtual) continue;
         const t = offset(h.line, item),
           diff = ((item.angle - angle(h.line)) * Math.PI) / 180;
         if (t !== null && Math.abs(Math.sin(diff)) < eps) links.push({ ...h, t, flip: Math.cos(diff) < 0 });

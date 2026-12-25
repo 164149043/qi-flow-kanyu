@@ -40,7 +40,7 @@ export function overlaps(a, b) {
 }
 export function analyzeItems(objects, regions, project, rotation, bazhai, yearFx, innerR) {
   const items = objects.filter(isItem);
-  const walls = objects.filter((o) => o.type === 'wall');
+  const walls = objects.filter((o) => o.type === 'wall' && !o.virtual);
   return items.map((o) => {
     const { name, axis } = furniture[o.type],
       warnings = [];
@@ -49,8 +49,10 @@ export function analyzeItems(objects, regions, project, rotation, bazhai, yearFx
     if (!matches.length) warnings.push('中心未落入房间，请检查位置或补画房间边界');
     if (matches.length > 1) warnings.push('中心落在重叠区域，请核对房间边界');
     if (
-      matches.some((r) =>
-        r.rings.some((ring) => ring.some((p, i) => crosses(o, p, ring[(i + 1) % ring.length]))),
+      matches.some(
+        (r) =>
+          !r.derived &&
+          r.rings.some((ring) => ring.some((p, i) => crosses(o, p, ring[(i + 1) % ring.length]))),
       ) ||
       walls.some((w) => crosses(o, [w.x, w.y], [w.x2, w.y2]))
     )
