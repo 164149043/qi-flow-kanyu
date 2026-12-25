@@ -57,6 +57,13 @@ export default defineConfig(({ command, mode }) => ({
     ...(mode === 'neijing' ? { assetsInlineLimit: () => false } : {}),
     rollupOptions: {
       input: entry(mode),
+      ...(mode === 'neijing' ? {
+        output: {
+          manualChunks(id) {
+            if (id.includes('/node_modules/three-next/')) return 'neijing-three';
+          },
+        },
+      } : {}),
     },
   },
   // lunar-javascript 是大 CJS 包：运行时首次 import 会触发“新依赖→重新预构建”卡死 server，

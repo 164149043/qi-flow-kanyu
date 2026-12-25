@@ -3,7 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<link rel="icon" href="favicon.ico" sizes="16x32x48">
+<link rel="icon" href="./src/neijing/icon.svg" type="image/svg+xml">
+<!-- 与脚本并行请求首屏数据。fetch 使用同源凭据，后续图层仍按需加载。 -->
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/data/points.json">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/data/meridians.json">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/body/lift.json">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/body/index.json">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/body/skin.glb">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/body/garment.glb">
+<link rel="preload" as="fetch" crossorigin href="./src/neijing/assets/body/organ.glb">
 <title>内景 · 人身五行</title>
 <style>
   /* ===== 点火屏：零 JS 先铺底色防白闪，楷体大字先出；完整样式随入口脚本一起到，React 首帧后移除 ===== */
