@@ -5,16 +5,21 @@
  *   投帖输入卡 → 四柱立轴（右→左）→ 五行环+强弱 → 大运长河 → 释义抽屉
  * 计算全部走 core/chart.js（本地，无任何网络请求）。
  */
+import { landscape } from './landscape.js';
 import { buildChart } from './core/chart.js';
 import {
   GAN_WUXING, ZHI_WUXING, GAN_YINYANG, SHI_SHEN_DESC,
 } from './core/data.js';
-import { CITY_LON, trueSolarOffset } from './core/truesolar.js';
+import { chartHash, parseHash } from './core/share.js';
+import { CITY_LON } from './core/truesolar.js';
 import { hePan } from './core/hepan.js';
 import { sourceBlock } from './core/classics.js';
 import { buildAiPrompt, buildHePanPrompt, AI_TOPICS, HE_TOPICS } from './core/aiprompt.js';
-import { buildShareCard, buildHePanCard, cardBlob, cardDataUrl } from './sharecard.js';
-import { liuNianDetail } from './core/liunian.js';
+import { previewText, previewImage } from './export.js';
+import { reading } from './core/reading.js';
+import { openArchive, recordHistory } from './archive.js';
+import { yearBounds } from './core/visuals.js';
+import { relationPicker, cyclePanel, timeline, comparison, bindVisuals } from './visuals.js';
 
 /* 神煞 id → 典籍条目（classics.js 键）；未收录者不显出处块 */
 const SS_CLASSICS = {
@@ -55,8 +60,8 @@ const STRENGTH_FULL = {
     <p>· <b>比肩/劫财</b>——与日主同五行的干支，好比手上多几个自己；<br>
     · <b>正印/偏印</b>——生日主的五行，如母亲护身。</p>
     <p>其余十神（食伤、财、官杀）都在消耗或约束日主，属「异党」。</p>
-    <p>同党分数 ÷ 五行总分（90）＝ 同党占比：<b>≥62% 身强</b>、46~54% 中和、<b>≤38% 身弱</b>，中间为偏强/偏弱。</p>
-    <p>身强者能担财官、喜克泄耗；身弱者需印比帮扶。此为「扶抑」一路的看法，另有调候、病药等参法（后续版本展开）。</p>`,
+    <p>同党分数 ÷ 五行总分（90）＝ 同党占比：<b>&gt;62% 身强</b>、46~54% 中和、<b>&lt;38% 身弱</b>，中间为偏强/偏弱。</p>
+    <p>身强者能担财官、喜克泄耗；身弱者需印比帮扶。此为「扶抑」一路的看法，另有调候、病药等参法。</p>`,
 };
 
 /* ---------- 状态 ---------- */
@@ -68,8 +73,8 @@ const state = {
   calendar: 'solar',
   advOpen: false,
   composeOpen: true,
-  cityA: '',             // 真太阳时城市（空＝不校正；合盘时甲/乙各一）
-  cityB: '',
+  expert: false,
+  demo: false, error: '',
 };
 
 /* ---------- 提示映射（喜用五行 → 方位/颜色/旺季） ---------- */
@@ -93,31 +98,33 @@ function renderCompose() {
   const folded = state.chart && !state.composeOpen;
   return `
   <section class="compose" id="compose">
+    ${state.error ? `<p role="alert" class="form-error">${esc(state.error)}</p>` : ''}
     ${folded ? `
-    <div class="compose-folded" id="composeFold">
-      <b>${esc(state.chart.input.year)}·${state.chart.input.month}·${state.chart.input.day}</b>
-      <span>${state.chart.info.solarText.slice(0, 10)}</span>
-      ${state.heResult ? '<span>⇄ 乙方盘</span>' : ''}
-      <span style="margin-left:auto">${state.heResult ? '重新合盘 ▾' : '重新排盘 ▾'}</span>
-    </div>` : composeForm()}
+    <button class="compose-folded" id="composeFold">
+      <b>${state.demo ? '示例盘 · ' : state.heResult ? (state.viewPerson === 'A' ? '甲方 · ' : '乙方 · ') : ''}公历 ${curChart().info.rawText}</b>
+      <span style="margin-left:auto">${state.heResult ? '重新合盘 ▾' : '修改生辰 ▾'}</span>
+    </button>` : composeForm()}
   </section>`;
 }
 
 function composeForm() {
   const c = state.chart?.input || { year: 1990, month: 1, day: 1, hour: 12, minute: 0, gender: 1 };
   const b = state.heResult?.B.input || { year: 1992, month: 6, day: 15, hour: 10, minute: 0, gender: 0 };
-  const yearNow = new Date().getFullYear();
+  const pad = n => String(n).padStart(2,'0');
   const person = (p, cc) => `
-      <div class="fld"><label>${p} · 年</label><input type="number" id="in${p}Year" value="${cc.year}" min="1900" max="${yearNow + 1}"></div>
-      <div class="fld"><label>月</label><input type="number" id="in${p}Month" value="${cc.month}" min="1" max="12" step="1"></div>
-      <div class="fld"><label>日</label><input type="number" id="in${p}Day" value="${cc.day}" min="1" max="30"></div>
-      <div class="fld"><label>时辰</label>
-        <select id="in${p}Hour">${Array.from({ length: 12 }, (_, i) => {
-          const h = (i * 2) % 24; // 时辰中点钟数：子0 丑2 寅4 … 亥22
-          const s = String((i * 2 + 23) % 24).padStart(2, '0');
-          const e = String((i * 2 + 1) % 24).padStart(2, '0');
-          return `<option value="${h}" ${+cc.hour === h || (h === 0 && +cc.hour === 23) ? 'selected' : ''}>${SHICHEN[i]}时 ${s}~${e}点</option>`;
-        }).join('')}</select>
+      <div class="fld"><label>${p} · 年</label><input type="number" id="in${p}Year" value="${cc.year}" min="1900" max="2100"></div>
+      <div class="fld"><label>月</label><input type="number" id="in${p}Month" value="${Math.abs(cc.month)}" min="1" max="12" step="1"></div>
+      <div class="fld"><label>日</label><input type="number" id="in${p}Day" value="${cc.day}" min="1" max="31"></div>
+      <label class="leap-field" ${state.calendar === 'solar' ? 'hidden' : ''}><input type="checkbox" id="in${p}Leap" ${cc.month<0?'checked':''}> 闰月</label>
+      <div class="fld"><label for="in${p}Time">出生时间</label>
+        <input type="time" id="in${p}Time" value="${pad(cc.hour)}:${pad(cc.minute)}" required>
+      </div>
+      <div class="fld"><label for="in${p}Hour">时辰速填（估算）</label>
+        <select id="in${p}Hour">
+          <option value="">按钟表时间</option>
+          <option value="23">晚子 23点</option><option value="0">早子 00点</option>
+          ${SHICHEN.slice(1).map((name,i)=>`<option value="${2*i+2}">${name}时 ${pad(2*i+1)}~${pad(2*i+3)}点</option>`).join('')}
+        </select>
       </div>
       <div class="fld"><label>性别</label>
         <div class="seg" id="seg${p}Gender">
@@ -126,59 +133,52 @@ function composeForm() {
         </div>
       </div>`;
   return `
-    <div class="compose-row" style="margin-top:2px">
-      <div class="fld"><label>方式</label>
+    <div class="compose-row settings"><h2>生辰信息</h2>
+      <div class="fld">
         <div class="seg" id="segMode">
           <button data-m="pan" class="${state.mode === 'pan' ? 'on' : ''}">单人排盘</button>
           <button data-m="he" class="${state.mode === 'he' ? 'on' : ''}">双人合盘</button>
         </div>
       </div>
-      <div class="fld"><label>历法（甲乙共用）</label>
+      <div class="fld">
         <div class="seg" id="segCal">
           <button data-cal="solar" class="${state.calendar === 'solar' ? 'on' : ''}">公历</button>
           <button data-cal="lunar" class="${state.calendar === 'lunar' ? 'on' : ''}">农历</button>
         </div>
       </div>
     </div>
-    ${state.mode === 'pan' ? `
-    <div class="compose-row">${person('甲', c)}</div>` : `
-    <div class="he-rows">
-      <div class="compose-row">${person('甲', c)}</div>
-      <div class="compose-row">${person('乙', b)}</div>
-    </div>`}
-    <div class="adv-toggle" id="advToggle">校正 ▸ 派别 / 真太阳时</div>
+    <div class="compose-row birth-row">${person('甲', c)}</div>
+    <div class="only-pair" ${state.mode==='he'?'':'hidden'}><div class="compose-row birth-row">${person('乙', b)}</div></div>
+    <button class="adv-toggle" id="advToggle" aria-expanded="${state.advOpen}">换日与真太阳时</button>
     <div class="adv ${state.advOpen ? 'open' : ''}" id="advBox">
       <div class="fld"><label>换日派别</label>
         <div class="seg" id="segSect">
-          <button data-s="2" class="${(c.sect ?? 2) === 2 ? 'on' : ''}">晚子换日</button>
-          <button data-s="1" class="${+c.sect === 1 ? 'on' : ''}">子初换日</button>
+          <button data-s="2" class="${(c.sect ?? 2) === 2 ? 'on' : ''}">00:00 换日</button>
+          <button data-s="1" class="${+c.sect === 1 ? 'on' : ''}">23:00 换日</button>
         </div>
       </div>
-      ${state.mode === 'pan' ? `
-      <div class="fld"><label>出生城市（真太阳时）</label>
-        <select id="inCityA">
-          <option value="">（不校正）</option>
-          ${Object.keys(CITY_LON).map((k) => `<option value="${k}" ${state.cityA === k ? 'selected' : ''}>${k}</option>`).join('')}
-        </select>
-      </div>` : `
-      <div class="fld"><label>甲方城市</label>
-        <select id="inCityA">
-          <option value="">（不校正）</option>
-          ${Object.keys(CITY_LON).map((k) => `<option value="${k}" ${state.cityA === k ? 'selected' : ''}>${k}</option>`).join('')}
-        </select>
-      </div>
-      <div class="fld"><label>乙方城市</label>
-        <select id="inCityB">
-          <option value="">（不校正）</option>
-          ${Object.keys(CITY_LON).map((k) => `<option value="${k}" ${state.cityB === k ? 'selected' : ''}>${k}</option>`).join('')}
-        </select>
-      </div>`}
-      <div class="fld"><label>或手动偏移(分)</label><input type="number" id="inTst" value="${c.tstOffsetMin || 0}" step="1" style="min-width:90px" placeholder="如 -24"></div>
+      ${[c,b].map((v,i) => {
+        const k = i ? 'B':'A';
+        const who = i ? '乙方':'甲方';
+        return `<div class="${i?'only-pair':''}" ${i && state.mode!=='he'?'hidden':''}>
+          <div class="compose-row">
+            <div class="fld"><label for="inCity${k}">${who}城市（真太阳时）</label>
+              <select id="inCity${k}"><option value="">不选城市</option>
+                ${Object.keys(CITY_LON).map(city=>`<option ${v.city===city?'selected':''}>${city}</option>`).join('')}
+              </select>
+            </div>
+            <div class="fld"><label for="inTst${k}">或手动偏移（分）</label>
+              <input type="number" id="inTst${k}" step="any" min="-1440" max="1440" value="${v.city?0:v.tstOffsetMin||0}" ${v.city?'disabled':''}>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
     </div>
-    ${state.tstNote && state.mode === 'pan' ? `<p class="tst-note">${esc(state.tstNote)}</p>` : ''}
+    <p id="inputError" class="form-error" role="alert"></p>
     <div class="go-row">
-      <button class="btn-go" id="btnGo">${state.mode === 'pan' ? '排 盘' : '合 盘'}</button>
-      <span class="privacy">历法与排盘全部在本机完成</span>
+      <button class="btn-go" id="btnGo">${state.mode === 'pan' ? '开始排盘' : '开始合盘'}</button>
+      ${state.chart ? '<button class="cancel" id="cancelEdit">收起</button>' : ''}
+      <span class="privacy">本机排盘 · 地址含生辰</span>
     </div>`;
 }
 
@@ -193,19 +193,10 @@ const REL_DESC = {
   '相害': '六害之地，暗中损耗、彼此妨碍，宜坦诚相待。',
   '自刑': '同支自见为自刑——自寻烦恼、内耗拉扯，宜疏解不自苦。',
 };
-function renderRelations(chart) {
-  if (!chart.relations || !chart.relations.length) return '';
-  return `
-  <div class="rel-line">
-    <span class="rel-cap">干支关系</span>
-    ${chart.relations.map((r, i) => `<button class="rel-badge rel-${r.luck}" data-rel="${i}">${esc(r.text)}</button>`).join('')}
-  </div>`;
-}
-
 /* ---------- 四柱立轴 ---------- */
 function renderPillars(chart) {
-  return `<div class="pillars">${chart.pillars.map((p, pi) => `
-    <div class="pillar" data-pillar="${p.name}">
+  return `${chart.relations.length ? '<svg class="links" aria-hidden="true" viewBox="0 0 400 34" preserveAspectRatio="none"></svg>' : ''}<div class="pillars">${chart.pillars.map((p, pi) => `
+    <div class="pillar ${pi===2?'day-pillar':''}" data-pillar="${p.name}">
       ${p.kongDay ? '<span class="p-kong day" data-kong="day">空</span>' : p.kongYear ? '<span class="p-kong" data-kong="year">空</span>' : ''}
       <div class="p-name">${p.name}</div>
       <div class="p-shishen ${p.shiShen === '日主' ? 'dayg' : ''}" data-ss="${p.shiShen}">${p.shiShen}</div>
@@ -213,7 +204,7 @@ function renderPillars(chart) {
       <div class="p-zhi ${zhiCls(p.zhi)}" data-zhi="${p.zhi}" data-pi="${pi}">${p.zhi}</div>
       <div class="p-hide"><small class="p-hide-cap">藏干</small>${p.hideGans.map((h) => `<div><b data-hide="${h.gan}">${h.gan}<small>${h.shiShen}</small></b></div>`).join('')}</div>
       <div class="p-xing">星运 <em data-xy="${p.xingYun}">${p.xingYun}</em></div>
-      ${(p.shensha || []).length ? `<div class="p-shensha">${p.shensha.map((s, si) => `<span class="ss-badge ss-${s.luck}" data-pi="${pi}" data-si="${si}">${s.name}</span>`).join('')}</div>` : ''}
+      <div class="p-shensha">${p.shensha.map((s, si) => `<span class="ss-badge ss-${s.luck}" data-pi="${pi}" data-si="${si}">${s.name}</span>`).join('')}</div>
       <div class="p-nayin ${p.naYin.length <= 3 ? 'short' : ''}" data-ny="${p.naYin}">${p.naYin}</div>
     </div>`).join('')}</div>`;
 }
@@ -261,35 +252,46 @@ function renderDetail(chart) {
 function renderWxRing(chart) {
   const R = 52, C = 2 * Math.PI * R, cx = 66, cy = 66;
   const total = chart.wuxing.total || 90;
-  const order = ['木', '火', '土', '金', '水'];
+  const order = Object.keys(WX_CLASS);
   let acc = 0;
   const segs = order.map((w) => {
-    const frac = Math.max(chart.wuxing.scores[w] / total, 0.004);
-    const dash = (frac * C - 3).toFixed(1);
+    const frac = chart.wuxing.scores[w] / total;
+    if (frac <= 0) return '';
+    const dash = (frac * C - Math.min(3, frac * C / 2)).toFixed(1);
     const off = (-acc * C + C / 4).toFixed(1); // 起点转正上方
     acc += frac;
-    const wk = { '木': 'mu', '火': 'huo', '土': 'tu', '金': 'jin', '水': 'shui' }[w];
-    return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--wx-${wk})" stroke-width="13"
+    const wk = WX_CLASS[w];
+    return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--${wk})" stroke-width="13"
       stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${off}" data-wx="${w}"/>`;
   }).join('');
   return `
-  <div class="strength-sec">
+  <section class="strength-sec">
+    <div class="section-title"><h2>五行分布</h2><button class="cycle-toggle" aria-expanded="false">五行生克图</button></div>
+    ${cyclePanel()}
+    <div class="distribution">
     <div class="wxring"><svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="五行分数环">
       ${segs}
       <text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="13" fill="var(--ink-faint)">日主</text>
       <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="22" font-weight="700" fill="var(--ink)" font-family="KaiTi,STKaiti,serif">${chart.dayGan}</text>
     </svg></div>
-    <div class="strength-txt">
-      <div class="st-label">日主<b>${chart.dayGan}${chart.dayWuxing}</b> · <b data-st="${chart.strength.code}" style="cursor:pointer;text-decoration:underline dotted 2px;text-underline-offset:4px">${chart.strength.label}</b></div>
-      <div class="st-desc">${STRENGTH_DESC[chart.strength.code] || ''}（帮扶日主的五行合计占 ${chart.strength.pct}% · <span data-st="${chart.strength.code}" style="cursor:pointer;color:var(--zhu)">怎么判？</span>）</div>
-      <div class="wx-legend">${order.map((w) => `<span data-wx="${w}"><i style="background:var(--wx-${{ '木': 'mu', '火': 'huo', '土': 'tu', '金': 'jin', '水': 'shui' }[w]})"></i>${w} ${chart.wuxing.scores[w]}分</span>`).join('')}</div>
+    <div class="score-bars">${order.map(w => {
+      const score = chart.wuxing.scores[w];
+      return `<button data-wx="${w}" style="--element:var(--${WX_CLASS[w]})">
+        <b>${w}</b><span><i style="width:${score/total*100}%"></i></span><em>${score} 分</em>
+      </button>`;
+    }).join('')}<small>加权计分 · 共 ${total} 分</small></div></div>
+    <div class="reading">
+      <button data-st="${chart.strength.code}">日主 ${chart.dayGan}${chart.dayWuxing} · ${chart.strength.label}<span>查看依据 ↗</span></button>
+      <p class="plain-only">按本页算法，${chart.dayWuxing}和${chart.strength.yinWuxing}是支持日主的两类五行，共占 ${chart.strength.pct}%。这里的强弱描述五行分布，与体质无关。</p>
+      <p class="expert-only">${STRENGTH_DESC[chart.strength.code]} 同党 ${chart.strength.sameSide} 分，占 ${chart.strength.pct}%。</p>
     </div>
-  </div>`;
+  </section>`;
 }
 
 /* ---------- 大运长河 ---------- */
 function renderDayun(chart) {
   const nowYear = new Date().getFullYear();
+  const {min,max} = yearBounds(chart);
   // 顺逆由「年干阴阳 × 性别」定：阳年男/阴年女顺行，阴年男/阳年女逆行
   const yearYang = GAN_YINYANG[chart.pillars[0].gan] === '阳';
   const male = chart.input.gender === 1;
@@ -297,7 +299,7 @@ function renderDayun(chart) {
   const steps = chart.dayun.list.map((d, i) => {
     const cur = d.ganZhi && nowYear >= d.startYear && nowYear <= d.endYear;
     return `
-    <div class="dy-step ${cur ? 'cur' : ''}" data-dy="${i}">
+    <div class="dy-step ${cur ? 'cur' : ''}" data-dy="${i}" ${d.endYear<d.startYear?'hidden':''}>
       ${cur ? '<span class="dy-flag">现在</span>' : ''}
       <div class="dy-age">${i === 0 ? '起运前' : d.startAge + '岁'}${i === 0 ? '' : '～' + d.endAge}</div>
       <div class="dy-gz ${d.ganZhi ? wxCls(d.ganZhi) : ''}">${d.ganZhi ? d.ganZhi.split('').join('<br>') : '—'}</div>
@@ -306,17 +308,18 @@ function renderDayun(chart) {
     </div>`;
   }).join('');
   return `
-  <section class="dayun-sec">
+  <section class="dayun-sec" id="years">
     <div class="dayun-head">
-      <h2>大运</h2>
+      <h2>大运流年</h2>
       <span class="dy-start">${chart.dayun.startYear} 年 ${chart.dayun.startMonth} 月起运 · ${male ? '男命' : '女命'}${direction}（${yearYang ? '阳' : '阴'}年生）</span>
       <div class="dy-lookup" id="dyLookup">
-        <label>查流年</label>
-        <input type="number" id="inLnYear" value="${nowYear}" min="1900" max="2100">
+        <label for="inLnYear">查流年</label>
+        <input type="number" id="inLnYear" value="${Math.max(nowYear,min)}" min="${min}" max="${max}">
         <button id="btnLn">详查</button>
       </div>
     </div>
     <div class="dayun-river">${steps}</div>
+    ${timeline(chart)}
   </section>`;
 }
 
@@ -325,23 +328,20 @@ function renderHePan(hr) {
   const row = (label, chart) => `
     <div class="he-person">
       <div class="he-tag">${label} · ${chart.input.gender === 1 ? '男' : '女'}</div>
-      <div class="he-gzs">${chart.pillars.map((p) => `<span class="he-gz ${wxCls(p.gz)}" data-gz="${p.gz}">${p.gz}</span>`).join('')}</div>
+      <div class="he-gzs">${chart.pillars.map((p, index) => `<span data-side="${chart===hr.A?'A':'B'}" data-index="${index}" class="he-gz ${wxCls(p.gz)}" data-gz="${p.gz}">${p.gz}</span>`).join('')}</div>
       <div class="he-sub">${chart.info.solarText.slice(0, 10)} · 日主${chart.dayGan}${chart.dayWuxing} · ${chart.strength.label}</div>
     </div>`;
   return `
   <section class="hepan-sec">
     <div class="detail-head">
       <h2>合盘</h2><span class="detail-sub">双人对照 · 参考分 ${hr.he.score}</span>
-      <div class="seg he-view-seg" id="segHeView" style="margin-left:auto">
-        <button data-v="A" class="${state.viewPerson === 'A' ? 'on' : ''}">细看甲盘</button>
-        <button data-v="B" class="${state.viewPerson === 'B' ? 'on' : ''}">细看乙盘</button>
-      </div>
     </div>
     <div class="he-pair">
       ${row('甲方', hr.A)}
       <div class="he-vs">⇄</div>
       ${row('乙方', hr.B)}
     </div>
+    ${comparison(hr)}
     <div class="he-summary">${esc(hr.he.summary)}</div>
     <div class="he-items">${hr.he.items.map((it, i) => `
       <div class="he-item he-${it.luck}" data-he="${i}">
@@ -411,18 +411,23 @@ function renderAiAsk() {
   const he = !!state.heResult;
   const topics = he ? HE_TOPICS : AI_TOPICS;
   return `
-  <section class="detail-sec ai-sec">
-    <div class="detail-head"><h2>问 AI</h2><span class="detail-sub">提问文本 / 盘面图 · 粘贴给任意 AI 对话</span></div>
+  <section class="detail-sec ai-sec" id="share">
+    <div class="detail-head"><h2>解读与分享</h2><span class="detail-sub">沿用时间轴所选年份</span></div>
     <div class="ai-card">
-      <div class="ai-tip">${he ? '两人合盘对照版，AI 解读双方关系走向' : '盘面已排好，AI 只做解读、不重新排盘'}。选关注方向（可不选，跳过即全面分析）：</div>
-      <div class="ai-chips">${topics.map((t) => `<button class="ai-chip" data-topic="${t}">${t}</button>`).join('')}</div>
-      <input type="text" class="ai-q" id="aiQuestion" placeholder="还想特别问点什么？（可留空，只随文本版带上）" maxlength="120">
-      <div class="ai-btns">
-        <button class="btn-go" id="btnAi">复制提问文本</button>
-        <button class="btn-go ghost" id="btnAiImg">生成盘面图</button>
-        <button class="btn-go ghost" id="btnAiLink">复制链接</button>
+      <details class="local-reading"><summary>本地规则解读 · <span id="readingYear"></span> 年</summary><div id="readingBody"></div></details>
+      <div class="ai-tip">选择关注方向，生成可粘贴到 AI 对话的提问。不选则全面解读。</div>
+      <div class="ai-chips">${topics.map(t=>`<button class="ai-chip" data-topic="${t}">${t}</button>`).join('')}</div>
+      <textarea class="ai-q" id="aiQuestion" aria-label="补充问题" placeholder="还想特别问什么？仅加入提问文本" maxlength="500" rows="2"></textarea>
+      <div class="share-options">
+        <label><input type="checkbox" id="deepPrompt" checked> 深入解读</label>
+        <label><input type="checkbox" id="privateMode" checked> 文本与图片隐藏出生日期和具体时间</label>
       </div>
-      <div class="privacy" style="margin-top:9px">文本 / 图片 / 链接均含出生时间，发出前请知悉</div>
+      <div class="ai-btns">
+        <button class="btn-go" id="btnAi">预览 AI 提问</button>
+        <button class="btn-go ghost" id="btnAiImg">高清分享卡</button>
+        <button class="btn-go ghost" id="btnAiLink">分享完整链接</button>
+      </div>
+      <p class="privacy">本页不会自动发送资料。四柱仍可能透露生辰，自填问题原样保留。完整链接含生辰与所选城市。</p>
     </div>
   </section>`;
 }
@@ -436,137 +441,44 @@ function aiToast(msg) {
   t._tm = setTimeout(() => t.classList.remove('show'), 2400);
 }
 
-async function copyAiText(text, msg = '已复制 · 粘贴给任意 AI 即可解读') {
-  try {
-    await navigator.clipboard.writeText(text);
-    aiToast(msg);
-  } catch {
-    // 非安全上下文/旧浏览器降级
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    if (ok) aiToast(msg);
-    else { aiToast('复制失败，全文已打印到控制台'); console.log(text); }
-  }
-}
-
 /* ---------- URL 分享：生辰编进 hash，开链即见此盘 ---------- */
+function currentHash() {
+  return chartHash(state.chart.input, state.heResult?.B.input);
+}
+
 function writeHash() {
-  const q = new URLSearchParams();
-  const put = (k, c) => {
-    q.set(k + 'y', c.year); q.set(k + 'm', c.month); q.set(k + 'd', c.day);
-    q.set(k + 'h', c.hour); q.set(k + 'g', c.gender);
-  };
-  if (state.heResult) {
-    q.set('m', 'he');
-    put('a', state.heResult.A.input);
-    put('b', state.heResult.B.input);
-    if (state.heResult.A.input.tstOffsetMin) q.set('at', state.heResult.A.input.tstOffsetMin);
-    if (state.heResult.B.input.tstOffsetMin) q.set('bt', state.heResult.B.input.tstOffsetMin);
-  } else {
-    put('a', state.chart.input);
-    if (state.chart.input.tstOffsetMin) q.set('at', state.chart.input.tstOffsetMin);
-  }
-  if (state.calendar === 'lunar') q.set('cal', 'l');
-  if ((state.chart.input.sect ?? 2) !== 2) q.set('sect', state.chart.input.sect);
-  history.replaceState(null, '', `${location.pathname}#${q.toString()}`);
+  history.replaceState(null, '', location.pathname + location.search + currentHash());
 }
 
-function parseHash() {
-  if (!location.hash || location.hash.length < 2) return null;
-  const q = new URLSearchParams(location.hash.slice(1));
-  const num = (k) => {
-    const v = q.get(k);
-    if (v === null || !/^-?\d+$/.test(v)) return null;
-    return +v;
-  };
-  const person = (k, gDef) => {
-    const y = num(k + 'y');
-    if (y === null) return null;
-    // 范围校验：坏链接不让 buildChart 抛异常（启动无 try/catch 会白屏）
-    const m = num(k + 'm'), d = num(k + 'd'), h = num(k + 'h');
-    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 30 || h < 0 || h > 23) return null;
-    return {
-      year: y, month: m, day: d,
-      hour: h, minute: 0, gender: num(k + 'g') ?? gDef,
-      tstOffsetMin: num('a' === k ? 'at' : 'bt') || 0,
-    };
-  };
-  const cal = q.get('cal') === 'l' ? 'lunar' : 'solar';
-  const sect = num('sect') === 1 ? 1 : 2;
-  const A = person('a', 1);
-  if (!A) return null;
-  if (q.get('m') === 'he') {
-    const B = person('b', 0);
-    if (!B) return null;
-    return { mode: 'he', calendar: cal, sect, A: { ...A, calendar: cal, sect }, B: { ...B, calendar: cal, sect } };
-  }
-  return { mode: 'pan', calendar: cal, sect, A: { ...A, calendar: cal, sect } };
+function restoreArchive(hash) {
+  const p = parseHash(hash);
+  setResults(buildChart(p.A), p.B ? buildChart(p.B) : null);
+  writeHash();
+  render();
+  window.scrollTo(0,0);
 }
 
-/* ---------- 盘面分享图（Canvas 手绘 → 预览浮层：复制图片 / 保存） ---------- */
-let shareCanvas = null;
-function openShareImage() {
-  // 合盘出双人对照卡；单盘出本命卡
-  shareCanvas = state.heResult ? buildHePanCard(state.heResult) : buildShareCard(state.chart);
-  let modal = document.getElementById('aiImgModal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'aiImgModal';
-    modal.innerHTML = `
-      <div class="ai-img-in">
-        <button class="ai-img-close" aria-label="关闭">✕</button>
-        <img alt="命盘分享卡">
-        <div class="ai-img-btns">
-          <button class="btn-go" id="btnCopyImg">复制图片</button>
-          <button class="btn-go ghost" id="btnSaveImg">保存图片</button>
-        </div>
-        <p class="ai-img-tip"></p>
-      </div>`;
-    document.body.appendChild(modal);
-    modal.addEventListener('click', async (e) => {
-      if (e.target === modal || e.target.closest('.ai-img-close')) { modal.classList.remove('open'); return; }
-      if (e.target.closest('#btnCopyImg') && shareCanvas) {
-        try {
-          const blob = await cardBlob(shareCanvas);
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          aiToast('图片已复制 · 粘贴进任意 AI 对话即可');
-        } catch {
-          aiToast('此浏览器不支持复制图片，请用「保存图片」');
-        }
-      }
-      if (e.target.closest('#btnSaveImg') && shareCanvas) {
-        const a = document.createElement('a');
-        a.href = cardDataUrl(shareCanvas);
-        // 注意：监听器只绑一次，文件名须实时读当前盘（不能闭包首次的 chart）
-        a.download = state.heResult
-          ? `命理合盘_${state.heResult.A.info.solarText.slice(0, 10)}_${state.heResult.B.info.solarText.slice(0, 10)}.png`
-          : `命理盘面_${state.chart.info.solarText.slice(0, 10)}.png`;
-        a.click();
-      }
-    });
-  }
-  modal.querySelector('img').src = cardDataUrl(shareCanvas);
-  modal.querySelector('.ai-img-tip').textContent =
-    `${state.heResult ? '双人对照卡 · ' : ''}复制图片后可直接粘进 AI 对话框，与提问文本同用效果更佳`;
-  modal.classList.add('open');
+function refreshReading() {
+  const year = $('#yearSlider')?.valueAsNumber;
+  if (!year) return;
+  $('#readingYear').textContent = year;
+  const body = $('#readingBody');
+  if (!body.parentElement.open) return;
+  body.innerHTML = reading(state.chart,state.heResult,year).map(([label,text])=>
+    `<h3>${esc(label)}</h3><p>${esc(text)}</p>`).join('')+
+    '<p class="subtle">此处根据排盘规则在本机生成，仅作传统文化参考。</p>';
 }
 
-/* ---------- 流年详查抽屉内容 ---------- */
 function liuNianBody(d, chart) {
   const dyTxt = d.dy
     ? `此年行 <b>${d.dy.ganZhi}</b> 大运（天干${d.dy.shiShen}，${d.dy.startYear}–${d.dy.endYear}）`
-    : '此年超出已排大运范围（仅排 11 步），干支作用仍可参看';
+    : d.year < chart.dayun.list[1].startYear ? '此年尚未起运' : '此年已超出所排大运范围';
   const acts = d.acts.length
     ? d.acts.map((a) => `<b>${a.text}</b>（落${a.pillar}，${a.luck}）——${a.note}。`).join('<br>')
     : '流年与四柱无明显冲合刑害，平稳之象。';
   const dyActs = d.dyActs.length
     ? d.dyActs.map((a) => `<b>${a.text}</b>（${a.luck}）`).join('、')
-    : '与大运无明显冲合';
+    : d.dy ? '与大运无明显冲合' : '此年没有可对照的大运';
   // 喜忌合参：流年干五行对照用神
   const wxOf = GAN_WUXING[d.gz[0]];
   const xi = chart.yongshen.congGe ? (chart.yongshen.tishiYong || []) : chart.yongshen.fuyi.yong;
@@ -586,21 +498,34 @@ function liuNianBody(d, chart) {
 
 /* ---------- 释义抽屉 ---------- */
 let drawerCtx = null;
+let returnFocus;
+function closeDrawer(restore = true) {
+  const drawer = $('#drawer');
+  drawer.classList.remove('open');
+  drawer.inert = true;
+  if (restore && returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+  returnFocus = null;
+}
 function openDrawer(title, tag, bodyHtml) {
+  const drawer = $('#drawer');
+  if (!drawer.contains(document.activeElement)) returnFocus = document.activeElement;
+  drawer.inert = false;
   drawerCtx = { title, tag, bodyHtml };
   renderDrawer();
-  $('#drawer').classList.add('open');
+  $('#drawer').scrollTop = 0;
+  drawer.classList.add('open');
+  $('.d-close',drawer).focus({preventScroll:true});
 }
 function renderDrawer() {
   const d = $('#drawer');
   if (!d || !drawerCtx) return;
   $('.drawer-in', d).innerHTML = `
     <button class="d-close" aria-label="关闭">✕</button>
-    <h3>${esc(drawerCtx.title)}<span class="tag">${esc(drawerCtx.tag || '')}</span></h3>
+    <h3 id="drawerTitle">${esc(drawerCtx.title)}<span class="tag">${esc(drawerCtx.tag || '')}</span></h3>
     <div class="d-body">${drawerCtx.bodyHtml}</div>`;
 }
 function drawerHtmlFor(target) {
-  const chart = curChart();
+  const chart = target.dataset.side ? state.heResult[target.dataset.side] : curChart();
   const gz = target.dataset.gz, ss = target.dataset.ss, xy = target.dataset.xy, ny = target.dataset.ny, wx = target.dataset.wx, hide = target.dataset.hide;
   const st = target.dataset.st, kong = target.dataset.kong;
   const dyIdx = target.dataset.dy;
@@ -665,21 +590,22 @@ function drawerHtmlFor(target) {
       `${STRENGTH_FULL.body}<p>本盘：比劫（${chart.strength.dayWuxing}）${chart.wuxing.scores[chart.strength.dayWuxing]}分 + 印（${chart.strength.yinWuxing}）${chart.wuxing.scores[chart.strength.yinWuxing]}分 = ${sameSide}分，占 90 分的 <b>${chart.strength.pct}%</b> → <b>${chart.strength.label}</b>。</p>${sourceBlock('fuyi')}`];
   }
   if (gz) {
-    const p = chart.pillars.find((x) => x.gz === gz) || chart.dayun.list.find((x) => x.ganZhi === gz && x.shiShen);
+    const p = chart.pillars[target.dataset.index];
     if (p && p.name) {
       return [`${gz} · ${p.name}`, GAN_WUXING[gz[0]] + '·' + ZHI_WUXING[gz[1]],
         `<b>${gz}</b>，纳音「${p.naYin}」。天干属${GAN_WUXING[gz[0]]}，地支属${ZHI_WUXING[gz[1]]}，藏干：${p.hideGans.map((h) => h.gan + '(' + h.shiShen + ')').join('、')||'—'}。星运 <b>${p.xingYun}</b>（日主在此支之势），自坐 ${p.ziZuo}。${p.kongDay ? '此支逢日空，主虚待实。' : ''}`];
     }
   }
+  if (dyIdx === '0') return ['起运前', '', '首步大运始于' + chart.dayun.list[1].startYear + '年，可在「查流年」中输入出生后的年份。'];
   if (dyIdx !== undefined && chart.dayun.list[dyIdx]?.ganZhi) {
     const d = chart.dayun.list[dyIdx];
     const rows = (d.liuNian || []).map((l) => `
       <tr${l.chongRi ? ' style="color:var(--zhu);font-weight:600"' : ''}>
-        <td>${l.year}</td><td class="ln-gz">${l.ganZhi}</td><td>${l.age}岁</td><td>${l.shiShen}</td>
+        <td><button class="ln-open" data-year="${l.year}">${l.year}</button></td><td class="ln-gz">${l.ganZhi}</td><td>${l.age}岁</td><td>${l.shiShen}</td>
         <td class="ln-flag">${l.chongRi ? '⚡冲日柱' : l.chongYue ? '⚡冲月柱' : l.heRi ? '⊙合日柱' : ''}</td>
       </tr>`).join('');
     return [`${d.ganZhi} · 大运`, d.startAge + '～' + d.endAge + '岁',
-      `${d.startYear}–${d.endYear} 年行 <b>${d.ganZhi}</b>（天干${d.shiShen}·地支藏${d.zhiShiShen}·纳音${d.naYin}·星运${d.xingYun}）。<br><br>这十年的流年（点此后逐年可察）：<table class="ln-table"><tr><th>年</th><th>干支</th><th>岁</th><th>十神</th><th>标记</th></tr>${rows}</table><br>⚡冲日柱/月柱之年多动象，⊙合日柱之年多缘至——标记只是提示应期，吉凶还看喜忌。`];
+      `${d.startYear}–${d.endYear} 年行 <b>${d.ganZhi}</b>（天干${d.shiShen}·地支藏${d.zhiShiShen}·纳音${d.naYin}·星运${d.xingYun}）。<br><br>这十年的流年（点击年份详查）：<table class="ln-table"><tr><th>年</th><th>干支</th><th>岁</th><th>十神</th><th>标记</th></tr>${rows}</table><br>⚡冲日柱/月柱之年多动象，⊙合日柱之年多缘至——标记只是提示应期，吉凶还看喜忌。`];
   }
   // 命宫 / 胎元
   const mg = target.dataset.mg, ty = target.dataset.ty;
@@ -694,6 +620,7 @@ function drawerHtmlFor(target) {
     `命宫 <b>${mg}</b>（纳音${chart.mGong.naYin}，宫干对日主为${chart.mGong.shiShen}）。古法以「神栖之宫」论：性向、心之所安与此宫气息相关，命宫得贵人禄马者心定神闲。算法：月数按节气（过中气进一月），十四减月减时落宫，五虎遁起宫干。${sourceBlock('minggong')}`];
   if (ty) return ['胎元 · ' + ty, '受胎之月',
     `胎元 <b>${ty}</b>（纳音${chart.tYuan.naYin}，对日主为${chart.tYuan.shiShen}）。受胎之月的干支——月干进一、月支进三。古以胎元补四柱之不足，与命宫、四柱合参。${sourceBlock('taiyuan')}`];
+  if (ss === '日主') return ['日主', chart.dayGan + chart.dayWuxing, '日柱的天干代表自己，是判断其他干支与自己关系的基准。'];
   if (ss && SHI_SHEN_DESC[ss]) return [ss, '十神', `<b>${ss}</b>：${SHI_SHEN_DESC[ss]}。`];
   // 十神盘点徽章：知识 + 命盘中分布
   const ssn = target.dataset.ssname;
@@ -723,29 +650,60 @@ function render() {
   const chart = curChart();
   app.innerHTML = `
   <header class="topbar">
-    <h1>命 理</h1><span class="sub">四柱排盘</span>
-    <a class="back" href="index.html">← 返回</a>
+    ${landscape}
+    <div class="mast"><a class="back" href="index.html">← 返回首页</a>
+      <h1>命理</h1><span class="seal">四柱<br>排盘</span>
+      <button id="archiveBtn">${!state.demo && chart?'收藏与档案':'命盘档案'}</button>
+    </div>
   </header>
-  <main class="wrap">
+  <main class="wrap" data-view="${state.expert?'expert':'plain'}">
     ${renderCompose()}
     ${chart ? `
+      <div class="reader">
+        <div class="read-mode" role="group" aria-label="阅读模式">
+          <button data-mode="plain" aria-pressed="${!state.expert}">白话概览</button>
+          <button data-mode="expert" aria-pressed="${state.expert}">专业细盘</button>
+        </div>
+        <button data-jump="years">大运流年</button><button data-jump="share">解读与分享</button>
+      </div>
+      ${state.heResult ? `<div class="pair-switch"><b>双人合盘</b>
+      <div class="seg he-view-seg" id="segHeView" style="margin-left:auto">
+        <button data-v="A" class="${state.viewPerson === 'A' ? 'on' : ''}">细看甲盘</button>
+        <button data-v="B" class="${state.viewPerson === 'B' ? 'on' : ''}">细看乙盘</button>
+      </div>
+      </div>` : ''}
+      <div class="spread"><section class="chart-sheet">
+      <div class="section-title"><h2>四柱命盘</h2>
+        <span>${state.demo ? '示例盘 · 当前时间' : state.composeOpen ? '上次排盘结果' : '点击干支查看释义'}</span>
+      </div>
       <div class="meta-line">
-        <span>公历 <b>${esc(chart.info.solarText)}</b></span>
+        ${state.composeOpen || chart.input.tstOffsetMin ? `<span>${chart.input.tstOffsetMin?'校正后公历':'公历'} <b>${esc(chart.info.solarText)}</b></span>` : ''}
         <span>农历 <b>${esc(chart.info.lunarText)}</b></span>
         <span>属<b>${esc(chart.info.shengXiao)}</b></span>
         ${chart.info.jieQi ? `<span>节气 <b>${esc(chart.info.jieQi)}</b></span>` : ''}
         <span>${chart.input.gender === 1 ? '乾造（男）' : '坤造（女）'}</span>
-        <span data-mg="${chart.mGong.gz}" style="cursor:pointer">命宫 <b>${chart.mGong.gz}</b></span>
-        <span data-ty="${chart.tYuan.gz}" style="cursor:pointer">胎元 <b>${chart.tYuan.gz}</b></span>
-        ${state.tstNote ? `<span>☀ ${esc(state.tstNote)}</span>` : ''}
+        <span class="expert-only" data-mg="${chart.mGong.gz}" style="cursor:pointer">命宫 <b>${chart.mGong.gz}</b></span>
+        <span class="expert-only" data-ty="${chart.tYuan.gz}" style="cursor:pointer">胎元 <b>${chart.tYuan.gz}</b></span>
+        ${chart.info.correctionNote ? `<span>☀ ${esc(chart.info.correctionNote)}</span>` : ''}
       </div>
-      ${renderRelations(chart)}
       ${renderPillars(chart)}
+      <p class="plain-only guide">从左到右依次是出生年、月、日、时。日柱顶部的「${chart.dayGan}」代表自己，称为日主。</p>
+      ${relationPicker(chart)}
+      </section>
+      <aside>${renderWxRing(chart)}
+        <section class="expert-only basis">
+          <h2>取用依据</h2>
+          <button data-detail="geju">格局<b>${esc(chart.geju.main)}</b></button>
+          <button data-detail="fuyi">扶抑用神<b>${esc(chart.yongshen.fuyi.yong.join('、'))}</b></button>
+          ${chart.yongshen.tiaohou ? `<button data-detail="tiaohou">调候用神<b>${esc(chart.yongshen.tiaohou.yong.join('、'))}</b></button>` : ''}
+        </section>
+      </aside></div>
       ${state.heResult ? renderHePan(state.heResult) : ''}
-      ${renderWxRing(chart)}
-      ${renderSsTally(chart)}
-      ${renderDetail(chart)}
-      ${renderTishi(chart)}
+      <div class="expert-only">
+        ${renderSsTally(chart)}
+        ${renderDetail(chart)}
+        ${renderTishi(chart)}
+      </div>
       ${renderDayun(chart)}
       ${renderAiAsk()}
       <div class="foot">传统命理文化 · 仅供研究参考</div>
@@ -757,22 +715,80 @@ function render() {
       <div class="foot">传统命理文化 · 仅供研究参考</div>
     `}
   </main>
-  <div class="drawer" id="drawer"><div class="drawer-in"></div></div>`;
+  <div class="drawer" id="drawer" role="dialog" aria-labelledby="drawerTitle" inert><div class="drawer-in"></div></div>`;
   bind();
 }
 
 /* ---------- 事件 ---------- */
+const detailTargets = '[data-gz],[data-gan],[data-zhi],[data-ss],[data-ssname],[data-xy],[data-ny],[data-wx],[data-hide],[data-dy],[data-st],[data-kong],[data-si],[data-detail],[data-he],[data-tishi],[data-mg],[data-ty],[data-rel]';
+app.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#drawer.open')) closeDrawer();
+  if ((event.key === ' ' || event.key === 'Enter') && event.target.matches('[role="button"]')) {
+    event.preventDefault();
+    event.target.click();
+  }
+});
 function bind() {
-  const segMode = $('#segMode');
-  if (segMode) segMode.addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    state.mode = b.dataset.m; render();
+  app.querySelectorAll(detailTargets).forEach(el => {
+    if (el.matches('button,svg *')) return;
+    el.setAttribute('role','button');
+    el.tabIndex = 0;
   });
-  const segCal = $('#segCal');
-  if (segCal) segCal.addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    state.calendar = b.dataset.cal; render();
+  app.querySelectorAll('.seg button,.ai-chip').forEach(btn => {
+    btn.setAttribute('aria-pressed',btn.classList.contains('on'));
+    btn.addEventListener('click', () => queueMicrotask(() => {
+      btn.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.classList.contains('on')));
+    }));
   });
+  $('#archiveBtn').onclick = () => openArchive({
+    current:state.chart && !state.demo ? currentHash() : null, restore:restoreArchive, notify:aiToast,
+  });
+  $('#cancelEdit')?.addEventListener('click', () => {
+    state.composeOpen = false;
+    state.calendar = state.chart.input.calendar;
+    state.mode = state.heResult ? 'he' : 'pan';
+    render();
+  });
+  app.querySelectorAll('[data-mode]').forEach(btn => btn.addEventListener('click', () => {
+    state.expert = btn.dataset.mode === 'expert';
+    $('.wrap').dataset.view = btn.dataset.mode;
+    app.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed', b===btn));
+  }));
+  app.querySelectorAll('[data-jump]').forEach(btn => btn.addEventListener('click', () => {
+    const section = document.getElementById(btn.dataset.jump);
+    section.scrollIntoView({block:'start'});
+    section.tabIndex = -1;
+    section.focus({preventScroll:true});
+  }));
+  function bindSwitch(id, key, change) {
+    $(id)?.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      $(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===btn));
+      change(btn.dataset[key]);
+    });
+  }
+  bindSwitch('#segMode','m',mode=>{
+    state.mode = mode;
+    document.querySelectorAll('.only-pair').forEach(el=>el.hidden=mode!=='he');
+    $('#btnGo').textContent = mode==='he'?'开始合盘':'开始排盘';
+  });
+  bindSwitch('#segCal','cal',cal=>{
+    state.calendar = cal;
+    document.querySelectorAll('.leap-field').forEach(el=>el.hidden=cal!=='lunar');
+  });
+  for (const [p,k] of [['甲','A'],['乙','B']]) {
+    const quick = $('#in'+p+'Hour'), clock = $('#in'+p+'Time');
+    quick?.addEventListener('change',()=>{
+      if (quick.value !== '') clock.value = quick.value.padStart(2,'0')+':00';
+    });
+    clock?.addEventListener('input',()=>{quick.value='';});
+    $('#inCity'+k)?.addEventListener('change',e=>{$('#inTst'+k).disabled=!!e.target.value;});
+    for (const field of ['Year','Month','Day']) {
+      const input = $('#in'+p+field);
+      if (input) input.previousElementSibling.htmlFor = input.id;
+    }
+  }
   // 性别 seg（甲/乙通用：按 id 前缀绑定，只切样式不改 state，提交时读取）
   for (const p of ['甲', '乙']) {
     const seg = $(`#seg${p}Gender`);
@@ -784,16 +800,15 @@ function bind() {
   const segSect = $('#segSect');
   if (segSect) segSect.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    state._sect = +b.dataset.s;
     b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   });
   const advToggle = $('#advToggle');
   if (advToggle) advToggle.addEventListener('click', () => {
-    state.advOpen = !state.advOpen; $('#advBox').classList.toggle('open', state.advOpen);
+    state.advOpen = !state.advOpen; advToggle.setAttribute('aria-expanded', state.advOpen); $('#advBox').classList.toggle('open', state.advOpen);
   });
   const btnGo = $('#btnGo');
   if (btnGo) btnGo.addEventListener('click', () => {
-    try { go(); } catch (err) { alert('此历法组合不存在（如闰月/大小月越界），请核对后重试。'); }
+    try { go(); } catch (err) { $('#inputError').textContent = err.message; }
   });
   const fold = $('#composeFold');
   if (fold) fold.addEventListener('click', () => { state.composeOpen = true; render(); });
@@ -801,14 +816,20 @@ function bind() {
   // 抽屉：点击关闭
   const drawer = $('#drawer');
   if (drawer) drawer.addEventListener('click', (e) => {
-    if (e.target.closest('.d-close') || !e.target.closest('.drawer-in')) drawer.classList.remove('open');
+    if (e.target.closest('.d-close') || !e.target.closest('.drawer-in')) closeDrawer();
   });
   // 合盘：甲/乙单盘切换（上方立轴、五行环、细盘、大运随切）
   const segHeView = $('#segHeView');
   if (segHeView) segHeView.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    // 复用原表单节点，保留未提交的输入与已绑定事件。
+    const draft = state.composeOpen ? $('#compose') : null;
+    const prompt = $('.ai-sec');
     state.viewPerson = b.dataset.v;
     render();
+    if (draft) $('#compose').replaceWith(draft);
+    if (prompt) $('.ai-sec').replaceWith(prompt);
+    refreshReading();
   });
   // 大运长河：滚到底撤渐隐
   const river = $('.dayun-river');
@@ -820,125 +841,100 @@ function bind() {
   // 流年详查：输入年份 → 抽屉出叠盘作用
   const btnLn = $('#btnLn');
   if (btnLn) {
-    const lookup = () => {
-      const y = +$('#inLnYear').value;
-      if (!y || y < 1900 || y > 2100) { aiToast('请输入 1900–2100 之间的年份'); return; }
+    const updateYear = bindVisuals(app,curChart(),state.heResult,refreshReading);
+    const lookup = (y = +$('#inLnYear').value) => {
       const chart = curChart();
-      const d = liuNianDetail(chart, y);
+      const {min,max} = yearBounds(chart);
+      if (!Number.isInteger(y) || y > max) { aiToast('请输入 ' + min + '–' + max + ' 之间的年份'); return; }
+      if (y < min) { aiToast('所查年份早于出生年份'); return; }
+      const d = updateYear(y);
       openDrawer(`${d.gz} · ${d.year}流年`, `${d.ss} · ${d.age}岁（虚）`, liuNianBody(d, chart));
     };
-    btnLn.addEventListener('click', lookup);
-    $('#inLnYear')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') lookup(); });
+    drawer.addEventListener('click', e => {
+      const row = e.target.closest('[data-year]');
+      if (!row) return;
+      e.stopPropagation();
+      $('#inLnYear').value = row.dataset.year;
+      lookup();
+    });
+    btnLn.addEventListener('click', e => { e.stopPropagation(); lookup(); });
+    $('#inLnYear')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } });
   }
-  // 问 AI：方向 chips 切换 + 文本复制 / 图片生成
   const aiSec = $('.ai-sec');
-  if (aiSec) aiSec.addEventListener('click', (e) => {
+  if (!aiSec) return;
+  $('.local-reading').addEventListener('toggle',refreshReading);
+  aiSec.addEventListener('click', e => {
     const chip = e.target.closest('.ai-chip');
     if (chip) { chip.classList.toggle('on'); return; }
-    if (e.target.closest('#btnAiImg')) { openShareImage(); return; }
-    if (e.target.closest('#btnAiLink')) { copyAiText(location.href, '链接已复制 · 对方打开即见此盘'); return; }
+    const privateMode = $('#privateMode').checked;
+    if (e.target.closest('#btnAiImg')) previewImage(state.chart,state.heResult,privateMode,$('#yearSlider').valueAsNumber);
+    if (e.target.closest('#btnAiLink')) previewText(location.href.split('#')[0] + currentHash(),true);
     if (e.target.closest('#btnAi')) {
-      const topics = [...aiSec.querySelectorAll('.ai-chip.on')].map((b) => b.dataset.topic);
-      const question = ($('#aiQuestion')?.value || '').trim();
-      const text = state.heResult
-        ? buildHePanPrompt(state.heResult, { topics, question })
-        : buildAiPrompt(state.chart, { topics, question });
-      copyAiText(text);
+      const options = {
+        topics:[...aiSec.querySelectorAll('.ai-chip.on')].map(b=>b.dataset.topic),
+        question:$('#aiQuestion').value.trim(),
+        deep:$('#deepPrompt').checked, privateMode, year:$('#yearSlider').valueAsNumber,
+      };
+      previewText(state.heResult ? buildHePanPrompt(state.heResult,options) : buildAiPrompt(state.chart,options));
     }
   });
 }
 
 /* 读表单 → 起盘/合盘 */
-function readPerson(p, fallback) {
-  const gBtn = $(`#seg${p}Gender button.on`);
-  return {
-    year: +$(`#in${p}Year`).value, month: +$(`#in${p}Month`).value, day: +$(`#in${p}Day`).value,
-    hour: +$(`#in${p}Hour`).value, minute: 0,
-    gender: gBtn ? +gBtn.dataset.g : fallback,
-    calendar: state.calendar,
-    sect: state._sect ?? state.chart?.input.sect ?? 2,
+function readPerson(p, k) {
+  const val = field => $('#in'+p+field).valueAsNumber;
+  const [hour,minute] = $('#in'+p+'Time').value.split(':').map(Number);
+  const month = val('Month');
+  const city = $('#inCity'+k).value;
+  const manual = $('#inTst'+k);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || !(month>0)) throw new RangeError(p+'方请填写月份和出生时间');
+  const input = {
+    year:val('Year'), month:state.calendar==='lunar' && $('#in'+p+'Leap').checked ? -month : month,
+    day:val('Day'), hour, minute, calendar:state.calendar, city,
+    gender:Number($('#seg'+p+'Gender button.on').dataset.g),
+    sect:Number($('#segSect button.on').dataset.s),
+    tstOffsetMin:city ? 0 : manual.valueAsNumber,
   };
+  try { return buildChart(input); }
+  catch (err) { throw new RangeError(p+'方 · '+err.message); }
 }
-function tstOffsetFor(dateParts, which) {
-  const sel = which === 'B' ? '#inCityB' : '#inCityA';
-  const city = $(sel)?.value || '';
-  if (which === 'B') state.cityB = city; else state.cityA = city;
-  if (city && CITY_LON[city] !== undefined) {
-    const r = trueSolarOffset(dateParts, city);
-    if (which !== 'B') state.tstNote = r.note;
-    return r.offsetMin;
-  }
-  if (which !== 'B') {
-    const manual = +(($('#inTst')?.value) || 0) || 0;
-    state.tstNote = manual ? `手动偏移 ${manual > 0 ? '+' : ''}${manual} 分钟` : '';
-    return manual;
-  }
-  return 0;
+function setResults(A,B) {
+  const heResult = B ? {A,B,he:hePan(A,B)} : null;
+  Object.assign(state,{chart:A,heResult,viewPerson:'A',calendar:A.input.calendar,
+    mode:B?'he':'pan',composeOpen:false,demo:false,error:''});
 }
 function go() {
-  if (state.mode === 'pan') {
-    const base = readPerson('甲', state.chart?.input.gender ?? 1);
-    base.tstOffsetMin = tstOffsetFor(base, 'A');
-    state.chart = buildChart(base);
-    state.heResult = null;
-  } else {
-    const A = readPerson('甲', state.chart?.input.gender ?? 1);
-    const B = readPerson('乙', state.heResult?.B.input.gender ?? 0);
-    A.tstOffsetMin = tstOffsetFor(A, 'A');
-    B.tstOffsetMin = tstOffsetFor(B, 'B');
-    const cA = buildChart(A), cB = buildChart(B);
-    state.chart = cA;                    // 输入回填/默认展示基准
-    state.heResult = { A: cA, B: cB, he: hePan(cA, cB) };
-    state.viewPerson = 'A';
-  }
-  state.composeOpen = false;
+  setResults(readPerson('甲','A'),state.mode==='he'?readPerson('乙','B'):null);
   writeHash();
+  recordHistory(currentHash(),aiToast);
   render();
+  $('#composeFold').scrollIntoView({block:'nearest'});
 }
 
 /* ---------- 启动 ---------- */
 // 优先解析分享链接（#ay=…）；无链接再默认起一盘演示（今天此刻，男命）
 function bootFromHashOrDefault() {
-  let p = parseHash();
-  if (p) {
-    try {
-      state.calendar = p.calendar;
-      state._sect = p.sect;
-      const cA = buildChart(p.A);
-      if (p.mode === 'he') {
-        const cB = buildChart(p.B);
-        state.mode = 'he';
-        state.chart = cA;
-        state.heResult = { A: cA, B: cB, he: hePan(cA, cB) };
-      } else {
-        state.mode = 'pan';
-        state.heResult = null;
-        state.chart = cA;
-      }
-      state.composeOpen = false;
-    } catch {
-      p = null;   // 坏链接（如历法组合不存在）：回退默认演示盘，不让页面白屏
+  try {
+    const p = parseHash(location.hash);
+    if (p) {
+      setResults(buildChart(p.A),p.B ? buildChart(p.B) : null);
+    } else {
+      const n = new Date();
+      setResults(buildChart({year:n.getFullYear(),month:n.getMonth()+1,day:n.getDate(),hour:n.getHours(),minute:n.getMinutes(),gender:1}));
+      state.demo = true;
+      state.composeOpen = true;
     }
+  } catch {
+    Object.assign(state,{chart:null,heResult:null,composeOpen:true,mode:'pan',calendar:'solar',
+      error:'无法还原这条分享链接，请核对出生信息后重新排盘。'});
   }
-  if (!p) {
-    const n = new Date();
-    state.mode = 'pan';
-    state.heResult = null;
-    state.chart = buildChart({ year: n.getFullYear(), month: n.getMonth() + 1, day: n.getDate(), hour: n.getHours(), minute: 0, gender: 1 });
-    state.composeOpen = false;
-  }
+  render();
 }
 bootFromHashOrDefault();
-// 已打开页面里 hash 变化（如粘贴链接回车）也重排——goto 同页只改 hash 不重跑脚本
-window.addEventListener('hashchange', () => {
-  if (!parseHash()) return;   // writeHash 自己 replaceState 不触发 hashchange，此处只响应外部合法链接
-  bootFromHashOrDefault();
-  render();
-});
-render();
+window.addEventListener('hashchange', bootFromHashOrDefault);
 // 抽屉点选委托只挂一次（render 会重写 app 内部，委托在 app 上不受影响）
 app.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-gz],[data-gan],[data-zhi],[data-ss],[data-ssname],[data-xy],[data-ny],[data-wx],[data-hide],[data-dy],[data-st],[data-kong],[data-si],[data-detail],[data-he],[data-tishi],[data-mg],[data-ty],[data-rel]');
+  const t = e.target.closest(detailTargets);
   if (!t) return;
   const hit = drawerHtmlFor(t);
   if (hit) {
@@ -950,7 +946,7 @@ app.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const d = document.getElementById('drawer');
   if (!d || !d.classList.contains('open')) return;
-  if (!e.target.closest('.drawer-in')) d.classList.remove('open');
+  if (!e.target.closest('.drawer-in')) closeDrawer(false);
 });
 const boot = document.getElementById('boot');
 if (boot) { boot.classList.add('hide'); setTimeout(() => boot.remove(), 600); }
