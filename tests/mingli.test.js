@@ -385,7 +385,8 @@ describe('问 AI · 提问文本生成 aiprompt', () => {
   it('单盘：禁令/四柱/日主/格局/六书口径/收尾齐全', () => {
     const t = buildAiPrompt(chart);
     expect(t).toContain('不要自行重新排盘');
-    expect(t).toContain('师承子平体系：格局宗《子平真诠》');
+    expect(t).toContain('参考子平体系：格局宗《子平真诠》');
+    expect(t).not.toContain('师承');
     expect(t).toContain(`日主${chart.dayGan}${chart.dayWuxing}`);
     chart.pillars.forEach((p) => expect(t).toContain(p.gz));
     expect(t).toContain('【格局】' + chart.geju.main);

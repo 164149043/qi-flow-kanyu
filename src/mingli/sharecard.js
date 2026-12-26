@@ -1,3 +1,4 @@
+import { annual } from './core/reading.js';
 /**
  * sharecard.js —— 命盘分享卡（Canvas 2D 手绘，零依赖）
  * ============================================================
@@ -22,8 +23,8 @@ const SANS = "system-ui, -apple-system, 'Microsoft YaHei', 'PingFang SC', sans-s
 const PN = ['年', '月', '日', '时'];
 
 /* ---- 行模型（纯函数，供测试） ---- */
-export function cardModel(chart) {
-  const nowYear = new Date().getFullYear();
+export function cardModel(chart, {privateMode=false,year}={}) {
+  const nowYear = year ?? new Date().getFullYear();
   const wx = chart.wuxing.scores;
   const lack = ['木', '火', '土', '金', '水'].filter((w) => wx[w] === 0);
 
@@ -41,6 +42,7 @@ export function cardModel(chart) {
     ['格局', `${chart.geju.main}`],
     ['用神', yongText],
   ];
+  if (year) rows.push(['流年',annual(chart,year)]);
   if (chart.relations?.length) {
     rows.push(['关系', chart.relations.map((r) => `${r.text}`).join(' · ')]);
   }
@@ -61,8 +63,8 @@ export function cardModel(chart) {
   return {
     title: '命 理 · 四柱排盘',
     gender: chart.input.gender === 1 ? '乾造' : '坤造',
-    line1: `公历 ${chart.info.solarText}`,
-    line2: `农历 ${chart.info.lunarText} · 属${chart.info.shengXiao}${chart.info.jieQi ? ' · ' + chart.info.jieQi : ''}`,
+    line1: privateMode ? '四柱命盘 · 已隐藏生辰' : `公历 ${chart.info.solarText}`,
+    line2: privateMode ? `日主 ${chart.dayGan}${chart.dayWuxing} · 五行加权计分` : `农历 ${chart.info.lunarText} · 属${chart.info.shengXiao}${chart.info.jieQi ? ' · ' + chart.info.jieQi : ''}`,
     pillars: chart.pillars.map((p, i) => ({
       name: p.name, shiShen: p.shiShen, gan: p.gan, zhi: p.zhi,
       hide: p.hideGans.map((h) => `${h.gan} ${h.shiShen}`),
@@ -73,8 +75,8 @@ export function cardModel(chart) {
     rows,
     dayunHead: `${chart.dayun.list[1]?.startAge ?? ''}岁 ${chart.dayun.startYear}年${chart.dayun.startMonth}月起运`,
     dayun: valid.map((d) => ({ gz: d.ganZhi, cur: d === cur })),
-    years,
-    koujing: `${chart.input.sect === 1 ? '子初换日' : '晚子换日'}${chart.input.tstOffsetMin ? ` · 真太阳时${chart.input.tstOffsetMin > 0 ? '+' : ''}${chart.input.tstOffsetMin}分` : ' · 未启用真太阳时'}`,
+    years, year,
+    koujing: privateMode ? '仅展示盘面 · 已隐藏出生日期与时间' : `${chart.input.sect === 1 ? '子初换日' : '晚子换日'}${chart.input.tstOffsetMin ? ` · 真太阳时${chart.input.tstOffsetMin > 0 ? '+' : ''}${chart.input.tstOffsetMin}分` : ' · 未启用真太阳时'}`,
     foot: '传统命理文化 · 仅供研究参考',
   };
 }
@@ -111,7 +113,7 @@ function layoutDayun(meas, m, maxW) {
     const tokens = [];
     if (i > 0) tokens.push({ t: '→', font: `26px ${SANS}`, color: C.line });
     tokens.push({ t: d.gz, font: `bold ${d.cur ? 34 : 30}px ${KAI}`, color: d.cur ? C.zhu : C.ink });
-    if (d.cur) tokens.push({ t: '当前', font: `24px ${SANS}`, color: C.zhu });
+    if (d.cur) tokens.push({ t: m.year ? '所选' : '当前', font: `24px ${SANS}`, color: C.zhu });
     for (const tk of tokens) {
       meas.font = tk.font;
       const w = meas.measureText(tk.t).width + 10;
@@ -227,7 +229,7 @@ function drawCard(ctx, m, W, pad) {
   y -= 8;
   if (m.years) {
     ctx.font = `28px ${SANS}`;
-    const yl = wrapSmart(ctx, `近年  ${m.years}（⚡冲日柱 · ⊙合日柱）`, W - pad * 2);
+    const yl = wrapSmart(ctx, `${m.year?'前后流年':'近年'}  ${m.years}（⚡冲日柱 · ⊙合日柱）`, W - pad * 2);
     ctx.fillStyle = C.inkDim;
     yl.forEach((ln, li) => ctx.fillText(ln, pad, y + li * 40));
     y += yl.length * 40 + 14;
@@ -263,11 +265,11 @@ function drawCard(ctx, m, W, pad) {
 }
 
 /* ---- 合盘对照卡：行模型（纯函数，供测试） ---- */
-export function hePanCardModel(hr) {
+export function hePanCardModel(hr, {privateMode=false,year}={}) {
   const person = (tag, c) => ({
     tag,
     gender: c.input.gender === 1 ? '乾造（男）' : '坤造（女）',
-    solar: `公历 ${c.info.solarText.slice(0, 16)}`,
+    solar: privateMode ? '已隐藏生辰' : `公历 ${c.info.solarText.slice(0, 16)}`,
     shengXiao: `属${c.info.shengXiao}`,
     sub: `日主${c.dayGan}${c.dayWuxing} · ${c.strength.label}`,
     xi: `喜 ${(c.yongshen.congGe ? c.yongshen.tishiYong : c.yongshen.fuyi.yong).join('、')}`,
@@ -277,9 +279,10 @@ export function hePanCardModel(hr) {
     title: '命 理 · 合盘对照',
     score: hr.he.score,
     summary: hr.he.summary,
+    annual:year ? ['甲方 · '+annual(hr.A,year),'乙方 · '+annual(hr.B,year)] : [],
     persons: [person('甲方', hr.A), person('乙方', hr.B)],
     items: hr.he.items.map((it) => ({ cap: it.cap, main: it.main, note: it.note, luck: it.luck })),
-    koujing: `${hr.A.input.sect === 1 ? '子初换日' : '晚子换日'}${hr.A.input.tstOffsetMin || hr.B.input.tstOffsetMin ? ' · 含真太阳时修正' : ' · 未启用真太阳时'}`,
+    koujing: privateMode ? '仅展示盘面 · 已隐藏出生日期与时间' : `${hr.A.input.sect === 1 ? '子初换日' : '晚子换日'}${hr.A.input.tstOffsetMin || hr.B.input.tstOffsetMin ? ' · 含真太阳时修正' : ' · 未启用真太阳时'}`,
     foot: '传统命理文化 · 仅供研究参考',
   };
 }
@@ -354,6 +357,13 @@ function drawHeCard(ctx, m, W, pad) {
   const sumLines = wrapSmart(ctx, m.summary, W - pad * 2);
   sumLines.forEach((ln, li) => ctx.fillText(ln, pad, y + li * 40));
   y += sumLines.length * 40 + 26;
+  for (const line of m.annual) {
+    for (const text of wrapSmart(ctx,line,W-pad*2)) {
+      ctx.fillText(text,pad,y);
+      y += 40;
+    }
+    y += 12;
+  }
   hline(ctx, pad, y, W - pad * 2);
   y += 52;
 
@@ -367,11 +377,11 @@ function drawHeCard(ctx, m, W, pad) {
     ctx.font = `bold 30px ${KAI}`;
     ctx.fillText(`· ${it.cap}`, pad, y);
     ctx.fillStyle = C.ink;
-    ctx.font = `28px ${SANS}`;
     const capW = ctx.measureText(`· ${it.cap}`).width + 18;
+    ctx.font = `28px ${SANS}`;
     ctx.fillText(it.main, pad + capW, y);
     ctx.font = `26px ${SANS}`;
-    const noteLines = wrapSmart(ctx, it.note, W - pad * 2);
+    const noteLines = wrapSmart(ctx, it.note, W - pad * 2 - 40);
     ctx.fillStyle = C.inkDim;
     noteLines.forEach((ln, li) => ctx.fillText(ln, pad + 40, y + 38 + li * 36));
     y += 38 + noteLines.length * 36 + 16;
@@ -405,36 +415,27 @@ function drawHeCard(ctx, m, W, pad) {
   return footY + 44;
 }
 
-export function buildHePanCard(hr) {
-  const m = hePanCardModel(hr);
-  const W = 1080, pad = 64;
-  const tmp = document.createElement('canvas');
-  tmp.width = W; tmp.height = 4000;
-  const H = Math.ceil(drawHeCard(tmp.getContext('2d'), m, W, pad));
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
+// 以 1080 作为逻辑宽度，按实际输出分辨率进行矢量绘制。
+function renderCard(model, draw, scale) {
+  const width = 1080, pad = 64;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const height = Math.ceil(draw(ctx,model,width,pad));
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  ctx.scale(scale,scale);
   ctx.fillStyle = C.paper;
-  ctx.fillRect(0, 0, W, H);
-  drawHeCard(ctx, m, W, pad);
-  return c;
+  ctx.fillRect(0,0,width,height);
+  draw(ctx,model,width,pad);
+  return canvas;
 }
 
-/* ---- 对外：两遍绘制（第一遍量高，第二遍按精确高度落笔） ---- */
-export function buildShareCard(chart) {
-  const m = cardModel(chart);
-  const W = 1080, pad = 64;
-  // 第一遍：画在足够高的废 canvas 上，拿真实终点
-  const tmp = document.createElement('canvas');
-  tmp.width = W; tmp.height = 4000;
-  const H = Math.ceil(drawCard(tmp.getContext('2d'), m, W, pad));
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = C.paper;
-  ctx.fillRect(0, 0, W, H);
-  drawCard(ctx, m, W, pad);
-  return c;
+export function buildHePanCard(hr, options={}) {
+  return renderCard(hePanCardModel(hr,options),drawHeCard,options.hd ? 2 : 1);
+}
+
+export function buildShareCard(chart, options={}) {
+  return renderCard(cardModel(chart,options),drawCard,options.hd ? 2 : 1);
 }
 
 /* ---- 工具 ---- */
