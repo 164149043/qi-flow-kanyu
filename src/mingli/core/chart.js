@@ -19,7 +19,36 @@ import { detectGeJu } from './geju.js';
 import { yongshenAll } from './yongshen.js';
 import { ganZhiRelations } from './relations.js';
 
-const { Solar, Lunar } = lunar;
+import { CITY_LON, trueSolarOffset } from './truesolar.js';
+
+const { Solar, Lunar, LunarMonth, SolarUtil } = lunar;
+
+// 先校验原历法，再转为公历钟表时间。UTC 仅用于跨日运算，不取设备时区。
+function birthTime({year, month, day, hour, minute, calendar, gender, sect, city, tstOffsetMin}) {
+  if (![year,month,day,hour,minute].every(Number.isInteger) ||
+      year < 1900 || year > 2100 || !['solar','lunar'].includes(calendar) ||
+      !month || Math.abs(month)>12 || (calendar==='solar' && month<0) ||
+      hour<0 || hour>23 || minute<0 || minute>59 ||
+      ![0,1].includes(gender) || ![1,2].includes(sect)) {
+    throw new RangeError('请核对出生年月日、时间及排盘选项（年份 1900–2100）');
+  }
+  const days = calendar === 'lunar'
+    ? LunarMonth.fromYm(year, month)?.getDayCount()
+    : SolarUtil.getDaysOfMonth(year, month);
+  if (!days || day<1 || day>days) throw new RangeError('日期不存在，请核对月份、天数及闰月选择');
+  const raw = calendar === 'lunar'
+    ? Lunar.fromYmdHms(year,month,day,hour,minute,0).getSolar()
+    : Solar.fromYmdHms(year,month,day,hour,minute,0);
+  const y = raw.getYear(), m = raw.getMonth(), d = raw.getDay();
+  if (city && !Object.prototype.hasOwnProperty.call(CITY_LON, city)) throw new RangeError('出生城市无效');
+  const correction = city ? trueSolarOffset({year:y,month:m,day:d}, city) : null;
+  const offset = correction?.offsetMin ?? tstOffsetMin;
+  if (!Number.isFinite(offset) || Math.abs(offset)>1440) throw new RangeError('校正偏移须在 ±1440 分钟内');
+  const t = new Date(Date.UTC(y,m-1,d,hour,minute) + Math.round(offset*60000));
+  const solar = Solar.fromYmdHms(t.getUTCFullYear(),t.getUTCMonth()+1,t.getUTCDate(),t.getUTCHours(),t.getUTCMinutes(),t.getUTCSeconds());
+  return {solar, offset, rawText:raw.toYmdHms().slice(0,16),
+    note:correction?.note || (offset ? '手动偏移 ' + offset + ' 分钟' : '')};
+}
 
 /* ---------- 十神：以日主为我，按生克+阴阳定名 ---------- */
 export function shiShen(dayGan, targetGan) {
@@ -139,14 +168,9 @@ export function buildChart(opt) {
     tstOffsetMin = 0,      // 真太阳时修正（分钟，含经度差+均时差）
   } = opt;
 
-  // 真太阳时偏移先落到钟表时上
-  let ts = new Date(year, month - 1, day, hour, minute);
-  if (tstOffsetMin) ts = new Date(ts.getTime() + tstOffsetMin * 60000);
-
-  const solar = Solar.fromYmdHms(ts.getFullYear(), ts.getMonth() + 1, ts.getDate(), ts.getHours(), ts.getMinutes(), 0);
-  const lunarObj = calendar === 'lunar'
-    ? Lunar.fromYmdHms(year, month, day, hour, minute, 0)
-    : solar.getLunar();
+  const input = {...opt, year, month, day, hour, minute, calendar, sect, gender, tstOffsetMin};
+  const {solar, offset, rawText, note} = birthTime(input);
+  const lunarObj = solar.getLunar();
   const ec = lunarObj.getEightChar();
   ec.setSect(sect);
 
@@ -241,17 +265,17 @@ export function buildChart(opt) {
     return { name: ss, tou, cang, count: tou.length + cang.length };
   });
 
-  // 农历/属相/星座等基础信息（公历文本一律从历法对象反查，农历输入时 ts 已无意义）
-  const solarFinal = calendar === 'lunar' ? lunarObj.getSolar() : solar;
+  // 农历/属相/星座等基础信息
   const info = {
+    rawText, correctionNote: note,
     lunarText: `${lunarObj.toString()} ${lunarObj.getTimeZhi()}时`,
     shengXiao: lunarObj.getYearShengXiao(),
     jieQi: lunarObj.getJieQi() || '',
-    solarText: `${solarFinal.getYear()}-${String(solarFinal.getMonth()).padStart(2, '0')}-${String(solarFinal.getDay()).padStart(2, '0')} ${String(solarFinal.getHour()).padStart(2, '0')}:${String(solarFinal.getMinute()).padStart(2, '0')}`,
+    solarText: `${solar.getYear()}-${String(solar.getMonth()).padStart(2, '0')}-${String(solar.getDay()).padStart(2, '0')} ${String(solar.getHour()).padStart(2, '0')}:${String(solar.getMinute()).padStart(2, '0')}`,
   };
 
   return {
-    input: { ...opt, appliedSolar: info.solarText },
+    input: { ...input, tstOffsetMin:offset, appliedSolar: info.solarText },
     pillars, dayGan, dayWuxing: GAN_WUXING[dayGan],
     wuxing, strength,
     shensha, geju, yongshen,

@@ -10,7 +10,7 @@
  *
  * 用法：hePan(chartA, chartB) → { items, score, summary }
  */
-import {
+import { pairElement,
   GAN_WUXING, WUXING_SHENG, ZHI_CHONG, ZHI_LIUHE, ZHI_HAI, SANHE, ZHI_XING, GAN_HE, GAN_HE_WUXING,
 } from './data.js';
 import { shiShen } from './chart.js';
@@ -70,7 +70,7 @@ export function hePan(A, B) {
   // 3. 日柱干支
   const da = A.pillars[2], db = B.pillars[2];
   if (GAN_HE[da.gan] === db.gan) {
-    const heHua = GAN_HE_WUXING[[da.gan, db.gan].sort().join('')] || GAN_HE_WUXING[da.gan + db.gan] || '';
+    const heHua = pairElement(GAN_HE_WUXING, da.gan, db.gan) || '';
     push('日干五合', `${da.gan}合${db.gan}${heHua ? '化' + heHua : ''}`, `日干天干五合（${heHua ? '合化' + heHua + '，' : ''}两日干彼此相合），天生投缘、一见如故，古法谓之「天作之合」。`, '吉');
   }
   const dzr = zhiRelate(da.zhi, db.zhi);

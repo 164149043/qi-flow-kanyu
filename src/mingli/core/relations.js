@@ -11,7 +11,7 @@
  *
  * 用法：ganZhiRelations(gans, zhis) → [{ type, text, luck, pillars:[i,j] }]
  */
-import { GAN_HE_WUXING, ZHI_CHONG, ZHI_LIUHE_WUXING, ZHI_HAI, SANHE } from './data.js';
+import { pairElement, GAN_HE_WUXING, ZHI_CHONG, ZHI_LIUHE_WUXING, ZHI_HAI, SANHE } from './data.js';
 
 const XING_GROUPS = [
   { zhis: ['寅', '巳', '申'], name: '无恩之刑' },
@@ -30,14 +30,14 @@ export function ganZhiRelations(gans, zhis) {
 
   // 天干五合（两两，含日主）
   for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
-    const pair = [gans[i], gans[j]].sort().join('');
-    if (GAN_HE_WUXING[pair]) push('干合', `${gans[i]}${gans[j]}合化${GAN_HE_WUXING[pair]}`, '吉', [i, j]);
+    const element = pairElement(GAN_HE_WUXING, gans[i], gans[j]);
+    if (element) push('干合', `${gans[i]}${gans[j]}合化${element}`, '吉', [i, j]);
   }
 
   // 地支两两：六合 / 六冲 / 相害 / 相刑（分型）
   for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
     const za = zhis[i], zb = zhis[j];
-    const liu = ZHI_LIUHE_WUXING[[za, zb].sort().join('')];
+    const liu = pairElement(ZHI_LIUHE_WUXING, za, zb);
     if (liu) push('六合', `${za}${zb}六合化${liu}`, '吉', [i, j]);
     if (ZHI_CHONG[za] === zb) push('六冲', `${za}${zb}相冲`, '凶', [i, j]);
     for (const g of XING_GROUPS) {

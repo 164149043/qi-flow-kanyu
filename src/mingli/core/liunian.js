@@ -77,5 +77,5 @@ export function liuNianDetail(chart, year) {
   }
   if (ZHI_CHONG[z] === chart.pillars[1].zhi) notes.push('冲提纲：流年支冲月令，提纲为全局之纲，主环境根基动摇，谋事宜稳。');
 
-  return { year, gz, ss, zhiSS, age: year - chart.input.year + 1, dy, acts, dyActs, notes };
+  return { year, gz, ss, zhiSS, age: year - chart.dayun.list[0].startYear + 1, dy, acts, dyActs, notes };
 }

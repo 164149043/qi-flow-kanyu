@@ -98,3 +98,8 @@ export const WUXING_COLOR = { '木': '#3f9e63', '火': '#d4544a', '土': '#c08a3
 
 /** 五行方位与卦属（盘面布局用） */
 export const WUXING_FANGWEI = { '木': '东', '火': '南', '土': '中', '金': '西', '水': '北' };
+
+// 字典按传统配对顺序列出，不能用 Unicode 顺序查键。
+export function pairElement(table, a, b) {
+  return table[a + b] ?? table[b + a];
+}
