@@ -1,10 +1,24 @@
-import {floorView} from './floors.js';
+import { floorView } from './floors.js';
 import { ROOM_TYPES } from '../kanyu/core/fengshui/geju.js';
-import { edges, openingSpan, isOpening, isItem, normalize, doorSwingSide } from './schema.js';
+import {
+  edges,
+  freeEnds,
+  openingSpan,
+  isOpening,
+  isItem,
+  normalize,
+  doorSwingSide,
+  templateScale,
+} from './schema.js';
 import { traceCells } from './grid.js';
+import { roomRegions } from './rooms.js';
 
-// 未校尺时使用编辑器模板的家具尺度（床长 80 单位约 2 m），不将盘面大小当作建筑比例。
-const templateScale = 40;
+// 已校尺图纸沿用堪舆的厘米精度，未校尺的估算值只显示一位小数。
+export function formatPlanSize({ width, depth, estimated }) {
+  const digits = estimated ? 1 : 2;
+  return width.toFixed(digits) + ' × ' + depth.toFixed(digits);
+}
+
 export function convertPlan(record, { W, H, cell }) {
   const state = floorView(record?.building ?? record?.state, record?.floorId);
   const objects = state?.objects;
@@ -33,9 +47,7 @@ export function convertPlan(record, { W, H, cell }) {
   if (width > maxW || depth > maxH)
     throw Error(
       '户型约 ' +
-        width.toFixed(1) +
-        ' × ' +
-        depth.toFixed(1) +
+        formatPlanSize({ width, depth, estimated: !state.unitsPerMeter }) +
         ' 米，超过可用范围 ' +
         maxW +
         ' × ' +
@@ -80,20 +92,28 @@ export function convertPlan(record, { W, H, cell }) {
         for (let dx = -radius; dx <= radius; dx++) solid[c + dx + dz * (W + 2)] = 1;
   }
   if (wide) warnings.push('超厚墙按 5 格近似。');
-  let ignored = 0;
+  const skipped = [];
+  function skip(o, reason) {
+    const [i, j] = Number.isFinite(o.x) && Number.isFinite(o.y) ? point(o.x, o.y) : [null, null];
+    skipped.push({ type: o.type, uid: o.uid, reason, i, j });
+  }
   const occupied = new Set();
 
   for (const o of objects) {
     if (!Number.isFinite(o.x) || !Number.isFinite(o.y)) {
-      if (isOpening(o)) ignored++;
+      if (isOpening(o)) skip(o, 'invalid');
       continue;
     }
     const [i, j] = point(o.x, o.y);
     const angle = Number.isFinite(o.angle) ? normalize(o.angle) : 0;
     if (isOpening(o)) {
       const len = Math.round(openingSpan(o) / scale);
-      if (o.detached || !Number.isFinite(len) || len < 2 || len > Math.hypot(W, H)) {
-        ignored++;
+      if (o.detached) {
+        skip(o, 'detached');
+        continue;
+      }
+      if (!Number.isFinite(len) || len < 2 || len > Math.hypot(W, H)) {
+        skip(o, len < 2 ? 'narrow' : 'invalid');
         continue;
       }
       const a = (angle * Math.PI) / 180;
@@ -115,8 +135,12 @@ export function convertPlan(record, { W, H, cell }) {
           Math.abs(((v - y) * Math.cos(a) - (u - x) * Math.sin(a)) / d) < 0.02
         );
       });
-      if (!fits || !cells.some((c) => solid[c]) || cells.some((c) => occupied.has(c))) {
-        ignored++;
+      if (!fits || !cells.some((c) => solid[c])) {
+        skip(o, 'offWall');
+        continue;
+      }
+      if (cells.some((c) => occupied.has(c))) {
+        skip(o, 'overlap');
         continue;
       }
       cells.forEach((c) => occupied.add(c));
@@ -140,7 +164,14 @@ export function convertPlan(record, { W, H, cell }) {
       }
     }
   }
-  if (ignored) warnings.push(ignored + ' 处开口未贴墙、重叠或小于网格精度，已跳过。');
+  if (skipped.length) warnings.push(skipped.length + ' 处门窗已跳过。');
+  // 同一房间可以包含多个虚拟分区。按模拟网格的实际连通域判断围合，不靠房间标注推断。
+  const enclosedCount = roomRegions(solid, W, H).length;
+  const looseEnds = freeEnds(objects).map(({ x, y, uid }) => {
+    const [i, j] = point(x, y);
+    return { i, j, uid };
+  });
+  if (!enclosedCount) warnings.push('模拟网格中没有围合区域，无法统计室内分区。请检查外围墙线。');
   const azimuth = (value) => (Number.isFinite(value) ? normalize(Math.round(value)) : 0);
   return {
     solid,
@@ -150,6 +181,8 @@ export function convertPlan(record, { W, H, cell }) {
     doorFacing: azimuth(state.doorDir ?? 180),
     year: state.flowYear || new Date().getFullYear(),
     warnings,
+    skipped,
+    looseEnds,
     source: {
       id: record.id,
       name: record.name,
@@ -157,6 +190,9 @@ export function convertPlan(record, { W, H, cell }) {
       units,
       width,
       depth,
+      enclosedCount,
+      looseEndCount: looseEnds.length,
+      skippedCount: skipped.length,
       rooms,
       items,
       dragEnabled: items.length > 0,

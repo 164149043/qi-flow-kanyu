@@ -1,0 +1,126 @@
+#versionsDialog {
+  margin: auto;
+  padding: 20px;
+  width: min(760px, 95vw);
+  max-height: 92dvh;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 20px 70px #17343132;
+  overscroll-behavior: contain;
+}
+#versionsDialog::backdrop {
+  background: #122b2866;
+}
+#versionsDialog :is(form, header),
+#versionPreview > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#versionsDialog h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+#versionsDialog :is(button, input) {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  background: white;
+  padding: 8px 12px;
+}
+#versionsDialog input {
+  flex: 1;
+  min-width: 0;
+}
+#versionsDialog button {
+  cursor: pointer;
+}
+#versionsDialog button:hover {
+  border-color: var(--pine);
+}
+#versionsDialog button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+#versionsDialog button.primary {
+  color: white;
+  background: var(--pine);
+}
+#versionsDialog #closeVersions {
+  font-size: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+}
+#versionsDialog form {
+  margin: 16px 0;
+}
+#versionsDialog p,
+#versionList {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+#versionsDialog p {
+  margin: 12px 0 0;
+}
+#versionsDialog #versionStatus:not(:empty) {
+  margin-bottom: 12px;
+  color: var(--gold);
+}
+#versionBody:has(section:not([hidden])) {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+}
+#versionList {
+  max-height: 350px;
+  overflow-y: auto;
+}
+#versionList button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+  margin-bottom: 5px;
+}
+#versionList button[aria-pressed='true'] {
+  color: var(--pine);
+  border-color: #8fb9aa;
+  background: #e5f0e9;
+}
+#versionList small {
+  display: block;
+  font-size: 12px;
+}
+#versionPreview canvas {
+  width: 100%;
+  height: auto;
+  background: #f3f5f1;
+  border-radius: 8px;
+}
+#versionPreview > div {
+  margin-top: 12px;
+}
+#versionsDialog #removeVersion {
+  color: #9a452b;
+}
+@media (max-width: 640px) {
+  #versionsDialog {
+    padding: 12px;
+  }
+  #versionBody:has(section:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  #versionList {
+    max-height: 156px;
+  }
+  #versionsDialog input {
+    font-size: 16px;
+  }
+}

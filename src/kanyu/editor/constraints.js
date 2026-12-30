@@ -1,4 +1,5 @@
-import { edges, closest, isOpening, openingSpan, syncRooms } from './model.js';
+import { edges, closest, isOpening, openingSpan } from './model.js';
+import { wallRun } from './wall-run.js';
 const eps = 1e-5;
 const angle = ([x, y, u, v]) => (Math.atan2(v - y, u - x) * 180) / Math.PI;
 const length = ([x, y, u, v]) => Math.hypot(u - x, v - y);
@@ -13,28 +14,43 @@ function hosts(objects) {
     .filter((o) => o.w || o.type === 'wall')
     .flatMap((o) => edges(o).map((line, i) => ({ o, i, line })));
 }
+// 共用边可能同时属于多个房间，保留所有共线的实体墙供联动和冲突检查。
+function linksFor(all, opening) {
+  const links = [];
+  for (const h of all) {
+    if (h.o.virtual) continue;
+    const t = offset(h.line, opening);
+    if (t === null) continue;
+    const diff = ((opening.angle - angle(h.line)) * Math.PI) / 180;
+    if (Math.abs(Math.sin(diff)) < eps) links.push({ ...h, t, flip: Math.cos(diff) < 0 });
+  }
+  return links;
+}
+function fits({ line, t }, item) {
+  return Math.min(t, 1 - t) * length(line) + eps >= openingSpan(item) / 2;
+}
 // 从实际共线关系重建绑定，旧图纸、撤销、复制均不依赖临时对象 ID。
 export function binding(objects, opening) {
   if (opening.detached) return null;
-  for (const h of hosts(objects)) {
-    if (h.o.virtual) continue;
-    const t = offset(h.line, opening);
-    const diff = ((opening.angle - angle(h.line)) * Math.PI) / 180;
-    if (t !== null && Math.abs(Math.sin(diff)) < eps) return { ...h, t, flip: Math.cos(diff) < 0 };
-  }
-  return null;
+  const links = linksFor(hosts(objects), opening);
+  // 靠墙端初次放置时，优先允许沿有足够长度的墙向内滑动。
+  return (
+    links.find((link) => fits(link, opening)) ??
+    links.find((link) => length(link.line) + eps >= openingSpan(opening)) ??
+    links[0] ??
+    null
+  );
 }
 function follow(openings, changed) {
-  for (const { item, links, span } of openings) {
-    const host = links.find((h) => changed.has(h.o));
+  for (const { item, links } of openings) {
+    // 覆盖门窗中心却承载不了完整开口的短墙，移动时不能带走长墙上的门窗。
+    const supported = links.filter((h) => fits(h, item));
+    const host = (supported.length ? supported : links).find((h) => changed.has(h.o));
     if (!host) continue;
     const line = edges(host.o)[host.i];
     const [x, y, u, v] = line;
-    if (span == null) delete item.span;
-    else item.span = span;
     const limit = Math.min(0.5, openingSpan(item) / (2 * length(line) || 1));
     const t = clamp(host.t, limit, 1 - limit);
-    if (length(line) >= 1 && openingSpan(item) > length(line)) item.span = length(line);
     Object.assign(item, {
       x: x + (u - x) * t,
       y: y + (v - y) * t,
@@ -75,6 +91,60 @@ export function overlapsOpening(objects, item, original = item) {
     );
   });
 }
+// 在开口局部坐标中检查交点。墙端落在洞口内也算穿越，允许共线、贴门框及虚拟分区。
+function cutsOpening(item, walls) {
+  const a = (item.angle * Math.PI) / 180;
+  const c = Math.cos(a),
+    s = Math.sin(a);
+  const half = openingSpan(item) / 2;
+  return walls.some(({ o, line: [x, y, u, v] }) => {
+    if (o.virtual) return false;
+    const left = (y - item.y) * c - (x - item.x) * s;
+    const right = (v - item.y) * c - (u - item.x) * s;
+    if ((left > eps && right > eps) || (left < -eps && right < -eps)) return false;
+    if (Math.abs(left) <= eps && Math.abs(right) <= eps) return false;
+    const t = clamp(left / (left - right), 0, 1);
+    const along = (x + (u - x) * t - item.x) * c + (y + (v - y) * t - item.y) * s;
+    return Math.abs(along) < half - eps;
+  });
+}
+function hostIssue(all, links, item) {
+  if (!links.length) return '';
+  if (!links.some((link) => fits(link, item))) return '墙长不足';
+  return cutsOpening(item, all) ? '墙体穿过门窗' : '';
+}
+export function openingIssue(objects, item, original = item) {
+  if (item.detached) return '';
+  const all = hosts(objects);
+  return (
+    hostIssue(all, linksFor(all, item), item) || (overlapsOpening(objects, item, original) ? '门窗重叠' : '')
+  );
+}
+// 只检查新画的边，避免历史图纸的其他冲突阻止此次落笔。
+export function wallCutsOpening(objects, wallOrRect) {
+  if (wallOrRect.virtual) return null;
+  const candidate = hosts([wallOrRect]);
+  for (const item of objects) {
+    if (isOpening(item) && !item.detached && cutsOpening(item, candidate) && binding(objects, item))
+      return item;
+  }
+  return null;
+}
+// 返回对象本身，便于在同一次编辑前后区分既有问题与新增冲突。
+export function openingConflict(objects) {
+  const all = hosts(objects);
+  const bound = [];
+  const conflict = new Set();
+  for (const item of objects) {
+    if (!isOpening(item) || item.detached) continue;
+    const links = linksFor(all, item);
+    if (!links.length) continue;
+    bound.push(item);
+    if (hostIssue(all, links, item)) conflict.add(item);
+  }
+  for (const item of bound) if (overlapsOpening(bound, item)) conflict.add(item);
+  return conflict;
+}
 export function sideAt(o, p, tolerance) {
   return edges(o).findIndex((edge) => closest(p, [edge], tolerance));
 }
@@ -100,22 +170,14 @@ export function beginEdit(objects, target, detach = false) {
   const all = hosts(objects);
   const openings = objects
     .filter((o) => isOpening(o) && !o.detached)
-    .map((item) => {
-      const links = [];
-      for (const h of all) {
-        if (h.o.virtual) continue;
-        const t = offset(h.line, item),
-          diff = ((item.angle - angle(h.line)) * Math.PI) / 180;
-        if (t !== null && Math.abs(Math.sin(diff)) < eps) links.push({ ...h, t, flip: Math.cos(diff) < 0 });
-      }
-      return { item, links, span: item.span };
-    });
+    .map((item) => ({ item, links: linksFor(all, item) }));
   const original = new Map(all.map(({ o }) => [o, { ...o }]));
   const start = original.get(target);
   const changed = new Set([target]);
   const update = () => follow(openings, changed);
   const sides = all.filter((h) => h.o.w);
   const walls = all.filter((h) => h.o.type === 'wall');
+  let run;
   function resize(i, value) {
     const root = sides.find((h) => h.o === target && h.i === i);
     const group = detach ? [root] : linkedSides(sides, root);
@@ -136,10 +198,24 @@ export function beginEdit(objects, target, detach = false) {
   }
   function wall(next) {
     const line = edges(start)[0];
+    const dx = (next.x ?? start.x) - start.x;
+    const dy = (next.y ?? start.y) - start.y;
+    if (
+      !detach &&
+      next.x !== undefined &&
+      next.x2 !== undefined &&
+      Math.abs(next.x2 - start.x2 - dx) < eps &&
+      Math.abs((next.y2 ?? start.y2) - start.y2 - dy) < eps
+    ) {
+      run ??= wallRun(all, target);
+      const error = run.move(dx, dy, changed);
+      update();
+      return error;
+    }
     Object.assign(target, next);
     if (!detach)
       for (const h of walls) {
-        if (h.o === target) continue;
+        if (h.o === target || (target.virtual && !h.o.virtual)) continue;
         const old = original.get(h.o);
         for (const suffix of ['', '2']) {
           const t = offset(line, { x: old['x' + suffix], y: old['y' + suffix] });
@@ -151,7 +227,14 @@ export function beginEdit(objects, target, detach = false) {
       }
     update();
   }
-  return { resize, wall, update };
+  return {
+    resize,
+    wall,
+    update,
+    get linkedCount() {
+      return run?.size ?? 1;
+    },
+  };
 }
 export function setLength(ed, o, n) {
   if (!Number.isFinite(n) || n < 4 || o.type !== 'wall') return;
@@ -160,45 +243,6 @@ export function setLength(ed, o, n) {
   const k = n / oldLength;
   ed.change(() => {
     beginEdit(ed.objects, o).wall({ x2: o.x + (o.x2 - o.x) * k, y2: o.y + (o.y2 - o.y) * k });
-    syncRooms(ed);
-  });
+  }, o);
 }
-export function paintDimensions(c, o, scale, rotation, units) {
-  if (!o || (!o.w && o.type !== 'wall')) return;
-  const lines = edges(o).slice(0, 2);
-  for (const line of lines) {
-    const size = length(line);
-    if (size < 1) continue;
-    const [x, y, u, v] = line,
-      a = (angle(line) * Math.PI) / 180;
-    const label = units ? (size / units).toFixed(2) + ' m' : +size.toFixed(1) + ' 单位';
-    c.save();
-    c.translate((x + u) / 2, (y + v) / 2);
-    c.rotate(a);
-    c.scale(1 / scale, 1 / scale);
-    const half = (scale * size) / 2;
-    c.strokeStyle = '#226556';
-    c.lineWidth = 1.25;
-    c.beginPath();
-    c.moveTo(-half, -20);
-    c.lineTo(half, -20);
-    for (const side of [-half, half]) {
-      c.moveTo(side, -9);
-      c.lineTo(side, -26);
-    }
-    c.stroke();
-    c.translate(0, -20);
-    if (Math.cos(a + rotation) < -1e-6) c.rotate(Math.PI);
-    c.font = '600 12px "Microsoft YaHei", sans-serif';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    const width = c.measureText(label).width + 14;
-    c.fillStyle = '#20594e';
-    c.beginPath();
-    c.roundRect(-width / 2, -10, width, 20, 5);
-    c.fill();
-    c.fillStyle = 'white';
-    c.fillText(label, 0, 1);
-    c.restore();
-  }
-}
+export { paintDimensions } from './dimensions.js';

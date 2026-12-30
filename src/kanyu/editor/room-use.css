@@ -1,0 +1,97 @@
+#roomUse[hidden],
+#pendingNav[hidden],
+#roomUse:not([hidden]) ~ .zoom {
+  display: none;
+}
+#roomUse:not([hidden]) {
+  display: flex;
+  position: absolute;
+  align-items: center;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 4px;
+  background: var(--panel);
+  color: var(--pine);
+  border: 1px solid #a2bcaf;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 3px 16px #254b3920;
+  white-space: nowrap;
+}
+#roomUse button,
+#roomUse select {
+  color: var(--pine);
+  background: #eef5f0;
+  font-size: 13px;
+  border: 1px solid #cddfd5;
+  border-radius: 7px;
+  min-height: 36px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+#roomUse select {
+  width: 70px;
+  padding-inline: 6px;
+}
+#roomUse button:hover,
+#roomUse button:focus-visible {
+  background: var(--pine);
+  color: white;
+}
+#roomUse #dismissUse {
+  background: transparent;
+  border: 0;
+  line-height: 1;
+  font-size: 19px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+.bar #pendingNav:not([hidden]) {
+  background: #fbf1d9;
+  border: 1px solid #ead4a5;
+  color: #875314;
+  border-radius: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+  padding: 6px 10px;
+  margin-left: auto;
+}
+#pendingNav:not([hidden]) ~ #undo {
+  margin-left: 0;
+}
+.bar #modeTitle {
+  white-space: nowrap;
+}
+@media (max-width: 880px) {
+  #roomUse:not([hidden]) {
+    bottom: 5px;
+    gap: 3px;
+    padding: 4px;
+  }
+  #roomUse button {
+    padding: 5px 8px;
+    min-height: 39px;
+  }
+  #roomUse select {
+    width: 59px;
+    font-size: 13px;
+    min-height: 39px;
+  }
+  .bar #pendingNav:not([hidden]) {
+    font-size: 12px;
+    padding: 5px 6px;
+  }
+}
+@media (max-width: 390px) {
+  #roomUse button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  #roomUse #dismissUse {
+    padding-inline: 4px;
+  }
+  .bar:has(#pendingNav:not([hidden])) #hint {
+    font-size: 11px;
+  }
+}

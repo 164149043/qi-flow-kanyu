@@ -31,6 +31,16 @@
   color: var(--muted);
   font-size: 12px;
 }
+.shared-check {
+  display: block;
+  width: 100%;
+  padding: 4px 0;
+  color: #865017;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
 .ref-layers {
   display: flex;
   gap: 18px;
@@ -96,7 +106,19 @@
   border-radius: 8px;
 }
 #sharedPicker footer {
-  margin-top: 18px;
+  position: sticky;
+  bottom: -20px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  margin-top: 8px;
+  margin-bottom: -10px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+#sharedPicker footer small {
+  width: 100%;
+  color: var(--muted);
 }
 #sharedPicker footer button {
   padding: 10px 24px;
@@ -115,7 +137,34 @@
   margin-top: 8px;
 }
 #sharedPicker .shared-note {
-  color: #975512;
+  background: #fff5e6;
+  color: #854814;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-top: 10px;
+  padding: 8px 12px;
+}
+#sharedPicker .shared-note div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+#sharedPicker .shared-note a {
+  flex-shrink: 0;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 0;
+}
+#sharedPicker .shared-help {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+#sharedPicker .shared-help summary {
+  cursor: pointer;
 }
 .shared-stats {
   margin: 14px 0 4px;
@@ -125,6 +174,9 @@
 @media (max-width: 600px) {
   #sharedPicker {
     padding: 14px 16px;
+  }
+  #sharedPicker footer {
+    bottom: -14px;
   }
   #sharedPicker footer button {
     padding: 10px 14px;

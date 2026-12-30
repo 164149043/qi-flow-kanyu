@@ -1,0 +1,81 @@
+#properties #reshapeWall {
+  border-color: #9ac8b8;
+  color: var(--pine);
+  background: #edf6ef;
+  font-weight: 600;
+  margin: 0;
+}
+#properties #reshapeWall:hover {
+  background: #d9ede4;
+}
+#reshapeDialog {
+  width: min(730px, 96vw);
+}
+#reshapeDialog header small {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+#reshapeDialog #cancelReshape {
+  font-size: 24px;
+  border: none;
+  background: none;
+  padding: 0 6px;
+}
+#reshapeDialog .reshapeModes {
+  margin-top: 14px;
+}
+#reshapeDialog .reshapeModes button {
+  white-space: nowrap;
+}
+#reshapeDialog canvas {
+  cursor: crosshair;
+}
+#reshapeDialog .splitInputs label:first-child {
+  margin-top: 0;
+}
+#reshapeDialog #centerReshape {
+  width: 100%;
+  margin-top: 10px;
+  color: var(--pine);
+}
+#reshapeDialog #reshapeAreas {
+  text-align: center;
+  font-size: 13px;
+  color: var(--pine);
+  font-weight: 600;
+  margin-top: 8px;
+}
+#reshapeDialog #reshapeAreas:empty {
+  display: none;
+}
+@media (max-width: 620px) {
+  #reshapeDialog .reshapeModes {
+    gap: 5px;
+    margin-top: 9px;
+  }
+  #reshapeDialog [data-reshape] {
+    padding: 9px 3px;
+    gap: 3px;
+    font-size: 13px;
+  }
+  #reshapeDialog .reshapeModes svg {
+    width: 18px;
+  }
+  #reshapeDialog #centerReshape {
+    align-self: end;
+    margin: 0;
+  }
+  #reshapeDialog #reshapeHelp {
+    grid-column: 1/-1;
+    margin-top: 0;
+  }
+  #reshapeDialog canvas {
+    width: min(100%, 43dvh);
+  }
+}
+@media (max-width: 350px) {
+  #reshapeDialog .reshapeModes svg {
+    display: none;
+  }
+}

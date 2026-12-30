@@ -1,0 +1,100 @@
+#imageTools .traceTools {
+  margin: 10px 0 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  font-size: 13px;
+}
+
+.traceHead,
+#imageTools .traceTools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.traceHead {
+  justify-content: space-between;
+}
+
+.traceHead output {
+  color: var(--pine);
+  font-variant-numeric: tabular-nums;
+}
+
+.traceTools input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+}
+
+.traceTools #opacity {
+  display: block;
+  margin: 5px 0 8px;
+}
+
+.traceTools details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.traceTools details summary {
+  font-size: 13px;
+}
+
+#imageTools .traceStep {
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) 30px minmax(44px, 1.4fr) 30px;
+  align-items: center;
+  gap: 3px;
+  margin-top: 5px;
+  font-size: 12px;
+}
+
+#imageTools .traceStep button,
+#imageTools .traceStep input {
+  width: 100%;
+  padding: 3px 0;
+  text-align: center;
+  height: 32px;
+}
+
+#imageTools .traceStep input {
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+.traceStep input::-webkit-inner-spin-button,
+.traceStep input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+#traceReset {
+  width: 100%;
+  margin-top: 8px;
+  color: var(--pine);
+  font-size: 12px;
+}
+
+#removeImage {
+  width: 100%;
+  color: var(--luck-xiong);
+  font-size: 12px;
+}
+
+@media (max-width: 880px) {
+  #imageTools .traceStep {
+    grid-template-columns: 1fr 42px 1fr 42px;
+    gap: 6px;
+    font-size: 14px;
+  }
+
+  #imageTools .traceStep button,
+  #imageTools .traceStep input {
+    height: 40px;
+    font-size: 16px;
+  }
+}

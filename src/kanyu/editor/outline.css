@@ -1,0 +1,153 @@
+#outlineTool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 7px 0 0;
+  color: var(--pine);
+  font-size: 13px;
+}
+#outlineTool svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  fill: none;
+}
+#outlineTool small {
+  margin-left: auto;
+  color: var(--muted2);
+}
+#precise #closeOptions:not([hidden]) {
+  grid-column: 1/-1;
+  border-top: 1px solid #dee7df;
+  padding-top: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#precise #outlineRoute {
+  font-size: 13px;
+  padding: 5px 3px;
+  color: #86531d;
+  background: #fff8e9;
+  border-color: #e5cea2;
+}
+#outlineArea {
+  font-variant-numeric: tabular-nums;
+  color: var(--pine);
+  font-size: 12px;
+}
+#precise #closeOutline {
+  background: var(--pine);
+  color: white;
+  border-color: var(--pine);
+  font-weight: 600;
+}
+#precise #closeOutline:hover {
+  background: #124339;
+}
+#properties .outlineSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--pine);
+  background: #eff6f1;
+  border-radius: 8px;
+  padding: 9px 10px;
+  flex-wrap: wrap;
+}
+.outlineExample {
+  width: 100%;
+  margin-top: 12px;
+}
+.outlineSides {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.outlineSides li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.outlineSides li:before {
+  content: '';
+  width: 18px;
+  border-bottom: 2px solid var(--pine);
+  margin-right: 9px;
+}
+.outlineSides li.projected {
+  color: #86531d;
+}
+.outlineSides li.projected:before {
+  border-bottom: 2px dashed #b77927;
+}
+.outlineSides b {
+  margin-left: auto;
+}
+@media (max-width: 880px) {
+  #outlineTool {
+    font-size: 12px;
+    padding: 6px 10px;
+  }
+  #precise #closeOptions:not([hidden]) {
+    gap: 4px;
+  }
+  #precise #outlineRoute,
+  #precise #closeOutline {
+    font-size: 12px;
+    min-height: 32px;
+  }
+  #outlineArea {
+    font-size: 11px;
+  }
+}
+
+#precise #drawNote.drawIssue {
+  color: #a04425;
+  max-width: 265px;
+  white-space: normal;
+}
+
+#outlineStatus {
+  font-size: 12px;
+  color: #86531d;
+}
+@media (min-width: 1101px) {
+  #status:has(+ #outlineStatus:not([hidden])) {
+    display: none;
+  }
+}
+@media (max-width: 1100px) {
+  #outlineStatus {
+    display: none;
+  }
+}
+
+#outlineRecovery:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+#outlineRecovery button {
+  font-size: 12px;
+  padding: 7px 6px;
+}
+#outlineRecovery #resumeOutline {
+  flex: 1;
+  background: #fff7e8;
+  color: #83531e;
+  border-color: #e8cea5;
+}
+#outlineRecovery #discardOutline {
+  color: var(--muted2);
+}

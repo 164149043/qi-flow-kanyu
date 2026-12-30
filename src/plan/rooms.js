@@ -3,6 +3,7 @@ export function roomRegions(base, W, H, labels = []) {
   const stride = W + 2,
     seen = base.slice(),
     rooms = [];
+  const owner = labels.length ? new Int32Array(base.length) : null;
   for (let j = 1; j <= H; j++)
     for (let i = 1; i <= W; i++) {
       const start = i + j * stride;
@@ -23,11 +24,28 @@ export function roomRegions(base, W, H, labels = []) {
         }
       }
       if (outside) continue;
-      const label = labels.find((p) => cells.includes(Math.round(p.i) + stride * Math.round(p.j)));
-      rooms.push({ name: label?.name || '区域 ' + (rooms.length + 1), cells });
+      rooms.push({ name: '', cells });
+      if (owner) for (const c of cells) owner[c] = rooms.length;
     }
+  const fallback = new Map();
+  for (const p of labels) {
+    const i = Math.round(p.i),
+      j = Math.round(p.j);
+    if (i < 1 || i > W || j < 1 || j > H || !p.name) continue;
+    const c = i + j * stride;
+    if (owner[c]) {
+      rooms[owner[c] - 1].name ||= p.name;
+    } else if (base[c]) {
+      // 标注点可能正好落在未封闭的隔墙上。相邻空格必须全属同一室，
+      // 跨越房间或室外边界时不猜测。实际落在室内的名称始终优先。
+      const adjacent = [c - 1, c + 1, c - stride, c + stride].filter((n) => !base[n]);
+      const id = owner[adjacent[0]];
+      if (id && adjacent.every((n) => owner[n] === id) && !fallback.has(id)) fallback.set(id, p.name);
+    }
+  }
   const used = new Map();
-  for (const room of rooms) {
+  for (const [index, room] of rooms.entries()) {
+    room.name ||= fallback.get(index + 1) || '区域 ' + (index + 1);
     const n = (used.get(room.name) || 0) + 1;
     used.set(room.name, n);
     if (n > 1) room.name += ' ' + n;

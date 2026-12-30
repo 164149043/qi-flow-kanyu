@@ -1,4 +1,6 @@
 // 两个工作台共用图纸坐标。X 向右，Y 向下，角度按顺时针计。
+// 新图按米绘制的初始比例，也用于旧图未校尺时估算家具、门洞和模拟范围。
+export const templateScale = 40;
 export const furniture = {
   bed: {
     name: '床',
@@ -98,6 +100,23 @@ export function closest(p, segments, range, endsOnly = false) {
   }
   return match;
 }
+
+// 独立隔墙可以有自由端点，仅作提示，不强制补墙。虚拟边界不能封住实体墙缺口。
+export function freeEnds(objects) {
+  const segments = objects
+    .filter((o) => !o.virtual && (o.type === 'wall' || (o.type !== 'pen' && o.w)))
+    .flatMap((o) => edges(o).map((edge) => ({ edge, uid: o.uid })));
+  const ends = [];
+  for (const segment of segments) {
+    const [a, b, c, d] = segment.edge;
+    for (const [x, y] of [[a, b], [c, d]]) {
+      if (!segments.some((other) => segment !== other && closest({ x, y }, [other.edge], 1e-5)))
+        ends.push({ x, y, uid: segment.uid });
+    }
+  }
+  return ends;
+}
+
 export const isOpening = (o) => ['door', 'entry', 'window'].includes(o.type);
 export const openingSpan = (o) => o.span ?? (o.type === 'window' ? 62 : 34);
 

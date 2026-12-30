@@ -1,0 +1,129 @@
+#properties .positionPanel {
+  background: #eff5f0;
+  border: 1px solid #d6e4da;
+  border-radius: 9px;
+  margin: 10px 0;
+  padding: 10px;
+  color: #23584e;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.positionTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-weight: 600;
+}
+.positionFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+}
+#properties .positionFields label {
+  margin: 6px 0 0;
+  min-width: 0;
+}
+#properties .positionFields input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 3px;
+  padding: 6px;
+  font-size: 14px;
+}
+#properties .positionPanel small,
+#properties .positionPanel p {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #516a62;
+}
+#centerOpening {
+  padding: 6px 9px;
+  color: var(--pine);
+  font-size: 12px;
+}
+.nudgeControls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.positionPanel * + .nudgeControls {
+  margin-top: 9px;
+}
+.nudgeControls span {
+  margin-right: auto;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+#properties .nudgeControls small {
+  margin: 1px 0 0;
+}
+#properties .nudgeControls button {
+  color: var(--pine);
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+  flex: 1;
+  min-width: 30px;
+  max-width: 44px;
+  height: 36px;
+}
+@media (pointer: coarse) {
+  #properties .nudgeControls button {
+    height: 44px;
+  }
+  #properties .positionFields input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 880px) {
+  #properties:has(.positionPanel) {
+    padding-top: 6px;
+    scroll-margin-top: calc(max(54dvh, 365px) + 108px);
+  }
+  #properties:has(.positionPanel) > h3:has(+ b) {
+    display: none;
+  }
+  #properties:has(.positionPanel) > b {
+    display: inline-block;
+    width: 22%;
+    vertical-align: middle;
+  }
+  #properties:has(.positionPanel) > label:has(#spanInput, #wallLength) {
+    display: inline-flex;
+    vertical-align: middle;
+    align-items: center;
+    justify-content: space-between;
+    width: 76%;
+    margin: 0;
+    font-size: 13px;
+  }
+  #properties :is(#wallLength, #spanInput) {
+    width: 42%;
+    margin: 0;
+    font-size: 16px;
+  }
+  #properties .positionPanel {
+    margin: 6px 0;
+    padding: 7px 10px;
+  }
+  #properties .positionFields label {
+    margin-top: 2px;
+  }
+  #properties .nudgeControls button {
+    height: 40px;
+  }
+  .positionPanel * + .nudgeControls {
+    margin-top: 5px;
+  }
+}
+@media (max-width: 880px) and (max-height: 540px) {
+  #properties:has(.positionPanel) {
+    scroll-margin-top: 112px;
+  }
+}

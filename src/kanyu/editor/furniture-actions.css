@@ -1,0 +1,46 @@
+#properties .itemActions button {
+  padding-inline: 4px;
+}
+#itemAlignToggle[aria-expanded='true'] {
+  background: #e5f0e9;
+  color: var(--pine);
+  border-color: #8fb9aa;
+}
+#itemAlignToggle:disabled {
+  cursor: default;
+  opacity: 0.55;
+  background: transparent;
+}
+#itemAlignment label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0 6px;
+  font-size: 13px;
+}
+#itemReference {
+  flex: 1;
+  text-overflow: ellipsis;
+}
+.alignmentButtons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+#itemAlignment button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.alignmentButtons svg {
+  width: 17px;
+  height: 17px;
+  stroke: var(--pine);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+#itemActionStatus:empty {
+  display: none;
+}

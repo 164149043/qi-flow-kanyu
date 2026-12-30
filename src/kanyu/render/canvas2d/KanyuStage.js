@@ -150,15 +150,27 @@ export class KanyuStage {
     return { x: sx * c - sy * s, y: sx * s + sy * c };
   }
 
+  // 保持缩放焦点对应的图纸坐标不变，双指移动时再叠加平移量。
+  zoomAt(next, clientX, clientY, dx = 0, dy = 0) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = clientX - rect.left - this.w / 2, y = clientY - rect.top - this.h / 2;
+    const scale = clamp(next, this.minScale ?? 0.25, 6);
+    this.offsetX = x + dx - (x - this.offsetX) * scale / this.scale;
+    this.offsetY = y + dy - (y - this.offsetY) * scale / this.scale;
+    this.scale = scale;
+    this.viewAdjusted = true;
+    this.onScaleChange?.(scale);
+    this.render();
+  }
+
   _bindPanZoom() {
     const cv = this.stage.canvas;
     // 滚轮缩放（桌面；手绘模式下保留——放大细画拐角）
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const f = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      this.scale = clamp(this.scale * f, 0.3, 6);
-      if (this.onScaleChange) this.onScaleChange(this.scale);
-      this.render();
+      if (drawActive || !e.deltaY) return;
+      this.zoomAt(this.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
+      if (this.drawMode) this.onDraw?.hover?.(e);
     }, { passive: false });
 
     // 拖拽/捏合：pointer 统一事件（鼠标左键拖 + 触摸单指拖 + 双指捏合缩放）
@@ -170,32 +182,39 @@ export class KanyuStage {
     let drawPointerId = null;
 
     cv.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return; // 鼠标只认左键；触摸/笔 button 恒 0
+      const middle = e.pointerType === 'mouse' && e.button === 1;
+      if (e.pointerType === 'mouse' && e.button !== 0 && !middle) return;
+      if (middle) { e.preventDefault(); this.onDraw?.leave?.(); }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); // 先记录坐标：capture 失败（合成事件/老 WebView）拖拽照常
       try { cv.setPointerCapture(e.pointerId); } catch (_) { /* 非激活指针无 capture——不影响拖拽，move 仍派发到 canvas */ }
       this._didDrag = false; // 重置：新一次按下重新判定；否则上次拖拽后 _didDrag 永真，所有 click 被误杀
       // 手绘模式：首指让位给画笔；第二指落下（触屏想捏合）则取消当前笔画转捏合
-      if (this.drawMode && pointers.size === 1) {
+      if (this.drawMode && !middle && pointers.size === 1) {
         drawActive = true; drawPointerId = e.pointerId;
         this.onDraw?.down?.(e);
         return;
       }
       if (drawActive) { drawActive = false; drawPointerId = null; this.onDraw?.cancel?.(); }
-      if (pointers.size === 1) { downX = e.clientX; downY = e.clientY; cv.style.cursor = this.drawMode ? 'crosshair' : 'grabbing'; }
+      if (pointers.size === 1) { downX = e.clientX; downY = e.clientY; cv.style.cursor = 'grabbing'; }
       if (pointers.size === 2) {           // 第二指落下 → 进入捏合
+        this._didDrag = true;
         const [a, b] = [...pointers.values()];
         pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), s0: this.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
       }
     });
 
     const release = (e) => {
-      if (!pointers.has(e.pointerId)) return;
+      const last=pointers.get(e.pointerId);
+      if (!last) return;
       pointers.delete(e.pointerId);
       if (drawActive && e.pointerId === drawPointerId) {   // 画笔抬起 → 笔画定稿
         drawActive = false; drawPointerId = null;
         this._didDrag = true;   // 手绘落笔同样抑制后续 click（防误触格局标注/扇区弹窗）
-        if (e.type === 'pointercancel') this.onDraw?.cancel?.();
-        else this.onDraw?.up?.(e);
+        if (e.type !== 'pointerup') this.onDraw?.cancel?.();
+        else {
+          if (e.clientX !== last.x || e.clientY !== last.y) this.onDraw?.move?.(e);
+          this.onDraw?.up?.(e);
+        }
         return;
       }
       if (pointers.size < 2) pinch = null; // 捏合结束（含双指抬一指回单指：pointers 存的是各指最新坐标，天然无跳变）
@@ -204,9 +223,16 @@ export class KanyuStage {
     cv.addEventListener('pointerup', release);
     cv.addEventListener('pointercancel', release); // 系统手势抢走（边缘滑返回等）：清手指，不留死状态
 
+    cv.addEventListener('lostpointercapture', release);
+    cv.addEventListener('pointerleave', () => {
+      if (!pointers.size) this.onDraw?.leave?.();
+    });
     cv.addEventListener('pointermove', (e) => {
       const p = pointers.get(e.pointerId);
-      if (!p) return;
+      if (!p) {
+        if (this.drawMode && !pointers.size && e.pointerType !== 'touch') this.onDraw?.hover?.(e);
+        return;
+      }
       if (drawActive && e.pointerId === drawPointerId) { p.x = e.clientX; p.y = e.clientY; this.onDraw?.move?.(e); return; }
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX; p.y = e.clientY;
@@ -214,17 +240,14 @@ export class KanyuStage {
         // 双指捏合：scale = 起始scale × 当前指距/起始指距；双指中心位移顺带平移
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        this.scale = clamp(pinch.s0 * (d / (pinch.d0 || 1)), 0.3, 6);
         const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-        this.offsetX += cx - pinch.cx;
-        this.offsetY += cy - pinch.cy;
+        this.zoomAt(pinch.s0 * d / (pinch.d0 || 1), pinch.cx, pinch.cy, cx - pinch.cx, cy - pinch.cy);
         pinch.cx = cx; pinch.cy = cy;
-        this._didDrag = true; // 捏合同样抑制后续 click
-        if (this.onScaleChange) this.onScaleChange(this.scale);
-        this.render();
+        this._didDrag = true;
         return;
       }
       // 单指/鼠标拖拽平移
+      this.viewAdjusted = true;
       this.offsetX += dx;
       this.offsetY += dy;
       if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 3) this._didDrag = true; // 累计位移超阈值=拖拽

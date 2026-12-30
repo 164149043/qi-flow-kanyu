@@ -1,0 +1,162 @@
+:is(#splitDialog, #reshapeDialog) {
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 20px 70px #17343132;
+  background: var(--panel);
+  color: var(--text);
+  width: min(675px, 96vw);
+  max-height: 94dvh;
+  padding: 20px;
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+:is(#splitDialog, #reshapeDialog)::backdrop {
+  background: #122b2866;
+}
+:is(#splitDialog, #reshapeDialog) :is(header, footer, [role='group']),
+#splitAreas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+:is(#splitDialog, #reshapeDialog) h2 {
+  font-size: 18px;
+  margin: 0;
+}
+:is(#splitDialog, #reshapeDialog) .splitLayout {
+  margin: 16px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 204px;
+  gap: 20px;
+}
+:is(#splitDialog, #reshapeDialog) canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #f1f4ee;
+  touch-action: none;
+}
+:is(#splitDialog, #reshapeDialog) :is(input, button, select) {
+  font: inherit;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  padding: 8px;
+  background: white;
+  color: var(--text);
+}
+:is(#splitDialog, #reshapeDialog) button {
+  cursor: pointer;
+}
+:is(#splitDialog, #reshapeDialog) button:hover {
+  border-color: var(--pine);
+}
+:is(#splitDialog, #reshapeDialog) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:is(#splitDialog, #reshapeDialog) [aria-pressed] {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+:is(#splitDialog, #reshapeDialog) svg {
+  width: 22px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+:is(#splitDialog, #reshapeDialog) [aria-pressed='true'] {
+  background: #e5f0e9;
+  color: var(--pine);
+  border-color: #80a894;
+}
+:is(#splitDialog, #reshapeDialog) #cancelSplit {
+  border: 0;
+  background: none;
+  font-size: 24px;
+  padding: 0 6px;
+}
+:is(#splitDialog, #reshapeDialog) .primary,
+#properties #splitRoom {
+  background: var(--pine);
+  color: white;
+}
+:is(#splitDialog, #reshapeDialog) .primary {
+  white-space: nowrap;
+  padding: 10px 16px;
+}
+:is(#splitDialog, #reshapeDialog) label:not([hidden]) {
+  display: block;
+  font-size: 13px;
+  margin-top: 12px;
+}
+:is(#splitDialog, #reshapeDialog) :is(select, input) {
+  width: 100%;
+  margin-top: 5px;
+  font-size: 14px;
+}
+:is(#splitDialog, #reshapeDialog) p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+:is(#splitDialog, #reshapeDialog) .splitCaption {
+  text-align: center;
+}
+#splitAreas {
+  margin-top: 10px;
+  font-size: 13px;
+}
+#splitAreas span {
+  color: #156052;
+  flex: 1;
+  text-align: center;
+}
+#splitAreas span + span {
+  color: #8b5b15;
+}
+:is(#splitDialog, #reshapeDialog) footer {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+:is(#splitDialog, #reshapeDialog) footer p {
+  margin: 0;
+}
+:is(#splitDialog, #reshapeDialog) .error {
+  color: #ab4128;
+}
+@media (max-width: 620px) {
+  :is(#splitDialog, #reshapeDialog) {
+    padding: 12px;
+  }
+  :is(#splitDialog, #reshapeDialog) .splitLayout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin: 10px 0;
+  }
+  :is(#splitDialog, #reshapeDialog) canvas {
+    width: min(100%, 39dvh);
+    margin: auto;
+  }
+  :is(#splitDialog, #reshapeDialog) .splitInputs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  :is(#splitDialog, #reshapeDialog) :is([role='group'], #splitEffect) {
+    grid-column: 1/-1;
+  }
+  :is(#splitDialog, #reshapeDialog) :is(label:not([hidden]), #splitEffect) {
+    margin-top: 0;
+  }
+  :is(#splitDialog, #reshapeDialog) input {
+    font-size: 16px;
+  }
+}

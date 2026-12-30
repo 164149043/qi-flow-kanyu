@@ -4,7 +4,7 @@ import { paintPlan } from './paint.js';
 import { drawFinding } from './layout-panel.js';
 
 const $ = (id) => document.getElementById(id);
-function thumbnail(canvas, state, scale) {
+export function thumbnail(canvas, state, scale) {
   const c = canvas.getContext('2d'),
     objects = state.objects;
   const b = bounds(objects);
@@ -148,7 +148,7 @@ export function installPlans({ plans, current, create, rename, remove, save }) {
   $('deletePlan').onclick = () => {
     if (!save()) return;
     const p = current();
-    if (confirm('删除方案「' + p.name + '」？此操作无法撤销，其他方案将保留。')) remove(p.id);
+    if (confirm('删除方案「' + p.name + '」和它的全部历史版本？此操作无法撤销，其他方案将保留。')) remove(p.id);
   };
   $('comparePlan').onclick = () => {
     if (!save()) return;

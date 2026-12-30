@@ -1,3 +1,13 @@
+import { installRoomUse, revealRoom } from './editor/room-use.js';
+import { drawingFrame, editView, zoomFocus } from './editor/viewport.js';
+import { selectionHint } from './editor/selection.js';
+import { wallGap } from './editor/wall-gap.js';
+import { installSplitPanel } from './editor/split-panel.js';
+import { installVersions } from './editor/versions.js';
+import { clearPlanVersions } from '../plan/storage.js';
+import { installPrecision } from './editor/precision.js';
+import { createTracing, traceSettings } from './editor/tracing.js';
+import { paintGrid,paintGuide,lengthLabel,distance } from './editor/drafting.js';
 import { updateFloor } from '../plan/floors.js';
 import { homeLink } from '../ui/HomeLink.js';
 import { doorSwingSide } from '../plan/schema.js';
@@ -27,8 +37,8 @@ import { getHuangLi } from './core/calendar/huangli.js';
 import { ROOM_TYPES, judgeRoom } from './core/fengshui/geju.js';
 import { getYunFeature } from './core/fengshui/yun-feature.js';
 import { exportKanyuPDF } from './export-pdf.js';
-import { DISK, starColor } from './palette.js';
-import { beginEdit, setLength, binding, fitOpening, overlapsOpening, paintDimensions } from './editor/constraints.js';
+import { starColor } from './palette.js';
+import { beginEdit, setLength, binding, fitOpening, openingIssue, paintDimensions } from './editor/constraints.js';
 import {
   layerSize,
   analyzeState,
@@ -42,7 +52,12 @@ import {availablePlans} from '../plan/storage.js';
 import { installPlans } from './editor/plan-panel.js';
 import { createEditor } from './editor/editor.js';
 import { furniture, isItem, normalize } from './editor/furniture.js';
-import { itemProperties, itemList } from './editor/furniture-panel.js';
+import { installReshapePanel } from './editor/reshape-panel.js';
+import { installOutlineRecovery } from './editor/outline-recovery.js';
+import { outlineIcon, outlineProperties, paintOutline } from './editor/outline-view.js';
+import { installPositionPanel } from './editor/position-panel.js';
+import { directions, movable, positionLines } from './editor/positioning.js';
+import { itemProperties, itemList, duplicateSelection } from './editor/furniture-panel.js';
 import { checkLayout } from './editor/layout.js';
 import { drawFinding, renderLayout } from './editor/layout-panel.js';
 import { freeEnds, openingSpan, isOpening, sample, title, pick, bounds } from './editor/model.js';
@@ -51,18 +66,6 @@ import { paintPlan, paintRing, paintCoverage, sectorColors } from './editor/pain
 import { posToGong } from './core/fengshui/geju.js';
 import './workbench.css';
 const $ = (id) => document.getElementById(id);
-function drawFloorplanLayer(ctx, img, size = 480) {
-  const s = Math.min(size / img.width, size / img.height);
-  const w = img.width * s,
-    h = img.height * s;
-  ctx.globalAlpha = +$('opacity').value;
-  ctx.drawImage(img, -w / 2, -h / 2, w, h);
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = DISK.qingMist;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(-w / 2, -h / 2, w, h);
-}
-
 const app = document.getElementById('app');
 
 // Initialize Vercel Analytics
@@ -87,9 +90,10 @@ const types = Object.entries(ROOM_TYPES)
 const tools = {
   select: ['选择', 'M5 3l15 10-7 1-3 7z'],
   pan: ['平移', 'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4'],
+  measure: ['测距', 'M2 15L15 2l7 7L9 22zM6 11l3 3m1-7 2 2m2-6 3 3'],
   room: ['房间', 'M3 3h18v18H3zM3 12h10v9M13 3v4'],
-  divider: ['分区线', 'M3 21l4-4m3-3 4-4m3-3 4-4'],
   wall: ['墙体', 'M3 16L16 3l5 5L8 21zM7 12l5 5M12 7l5 5'],
+  divider: ['分区线', 'M3 21l4-4m3-3 4-4m3-3 4-4'],
   entry: ['入户门', 'M5 21V3h14v18M2 21h20M11 12h10m-4-4 4 4-4 4'],
   door: ['内门', 'M3 21V3a18 18 0 0 1 18 18H3'],
   window: ['窗户', 'M3 4h18v16H3zM12 4v16M3 10h18'],
@@ -101,22 +105,25 @@ const nav = document.querySelector('.nav');
 nav.innerHTML = `${homeLink}<a href="index.html" title="返回门户" class="logo">炁</a><strong>堪舆</strong>
   <select id="plan" aria-label="户型方案"><option value="demo">两室一厅 · 示例</option><option value="mine">我的户型</option></select>
   <div id="steps"><button data-mode="edit">01　建立户型</button><button data-mode="orient">02　校准坐向</button><button data-mode="report">03　堪舆分析</button></div>
-  <small id="status"></small><button id="export">导出 PDF</button>`;
+  <small id="status"></small><small id="outlineStatus" hidden>草稿待闭合</small><button id="export">导出 PDF</button>`;
 const wrap = document.createElement('div');
 wrap.innerHTML = `
 <div class="workspace">
 <aside class="left">
-<section>
+<section class="planStart">
 <h3>户型方案</h3>
 <button id="newPlan">＋　新建 / 户型模板</button>
-<div class="pair planButtons"><button id="copyPlan">复制方案</button><button id="comparePlan">方案对比</button></div>
-<button id="simulatePlan">在炁流中模拟 →</button>
-<div class="planActions"><button id="renamePlan">重命名</button><button id="deletePlan">删除方案</button></div>
 <label class="upload">↑　上传户型底图<input id="floorInput" hidden type="file" accept="image/*"></label>
-<div id="imageTools" hidden>底图透明度<input type="range" id="opacity" min="0" max="1" step=".05" value=".75"><button id="removeImage">移除底图</button></div>
+<div id="imageTools" hidden><button id="removeImage">移除底图</button></div>
+<button id="simulatePlan">在炁流中模拟 →</button>
+</section>
+<section class="planMore">
+<button id="planVersions">版本历史</button>
+<div class="pair planButtons"><button id="copyPlan">复制方案</button><button id="comparePlan">方案对比</button></div>
+<div class="planActions"><button id="renamePlan">重命名</button><button id="deletePlan">删除方案</button></div>
 <button id="restore">恢复示例</button>
 </section>
-<section class="edit"><h3>绘图工具</h3><div id="tools">
+<section class="edit draftPanel"><h3>绘图工具</h3><div id="tools">
 ${Object.entries(tools)
   .map(
     ([key, [name, d]]) =>
@@ -124,9 +131,12 @@ ${Object.entries(tools)
   )
   .join('')}
 </div>
-<p id="wallCheck" hidden></p>
+<button id="outlineTool" data-tool="outline"><svg viewBox="0 0 24 24"><path d="${outlineIcon}"/></svg>异形房间<small>逐点围合 · 自动补角</small></button>
+<div id="outlineRecovery" hidden><button id="resumeOutline"></button><button id="discardOutline" aria-label="丢弃轮廓草稿">丢弃</button></div>
+<label class="roomKind">房间类型<select id="type">${types}</select></label>
+<button id="wallCheck" title="依次查看未连接的墙端，开放隔墙可忽略" hidden></button>
 <button id="sharedWalls">转换为共用墙</button>
-<p id="wallGuide">合并矩形房间的重合边，之后可用橡皮沿墙拖出开口。</p>
+<p id="wallGuide">隔墙分出新房间时自动转换相连房间。转换后可用橡皮局部拆墙。</p>
 <h3 class="furnitureTitle">家具摆放</h3>
 <div id="furnitureTools">${Object.entries(furniture)
   .map(
@@ -134,9 +144,7 @@ ${Object.entries(tools)
       `<button data-tool="${key}"><svg viewBox="0 0 24 24"><path d="${t.icon}"/></svg>${t.name}</button>`,
   )
   .join('')}</div>
-<label>房间类型<select id="type">${types}</select></label>
-<label><input type="checkbox" id="snap" checked> 自动吸附</label>
-<p>用墙体围合区域后，在房间列表选择用途。画笔仅供描图。按住 Alt 可关闭吸附。</p></section>
+<p>按住 Shift 锁定水平或垂直方向，按住 Alt 暂停吸附。画笔只用于描图。</p></section>
 <section class="orient">
 <h3>住宅中心</h3><button id="center">在图上指定中心</button><button id="autoCenter">使用外接矩形中心</button>
 <p>上方为正北。旋转整张户型对齐实际方位，再单独填写住宅朝向。</p>
@@ -209,11 +217,23 @@ ${Object.entries(tools)
       </div>
 </details></aside>
 <main>
-<div class="bar"><b id="modeTitle"></b><span id="hint"></span><button id="undo" title="撤销 Ctrl+Z">↶</button><button id="redo" title="重做 Ctrl+Shift+Z">↷</button></div>
+<div class="bar"><b id="modeTitle"></b><span id="hint" role="status"></span><button id="finishPath" hidden>结束</button><button id="pendingNav" hidden></button><button id="undo" aria-label="撤销" title="撤销 Ctrl+Z">↶</button><button id="redo" aria-label="重做" title="重做 Ctrl+Shift+Z">↷</button></div>
 <div id="stageWrap"><canvas id="stage"></canvas>
 <div class="north">N<i></i></div>
-<div class="zoom"><button id="minus">−</button><span id="zoom"></span><button id="plus">＋</button><button id="fit">适应画布</button><button id="expand" title="切换大画布">⛶</button></div></div>
-<footer><span id="stats"></span><span>滚轮 / 双指缩放</span></footer>
+<div id="roomUse" role="group" hidden></div>
+<form id="precise" hidden aria-label="按尺寸绘制"></form>
+<form id="measureForm" hidden>
+  <label>实际长度<input id="measuredMeters" type="number" step="any" min="0.01" max="10000" required placeholder="输入米数" inputmode="decimal">米</label>
+  <button type="submit">校准全图</button>
+</form>
+<div class="zoom"><button id="minus" aria-label="缩小" title="缩小">−</button><span id="zoom"></span><button id="plus" aria-label="放大" title="放大">＋</button><button id="fit" title="居中显示全图">适应画布</button><button id="expand" title="切换大画布" aria-label="切换大画布">⛶</button></div></div>
+<footer>
+<div class="edit draftOptions">
+<label title="按住 Alt 临时关闭"><input type="checkbox" id="snap" checked>吸附</label>
+<label title="锁定横向或纵向，也可按住 Shift"><input type="checkbox" id="ortho">正交</label>
+<button id="jumpPanel">属性</button><button id="scaleStatus" title="测量已知长度，校准全图比例尺"></button>
+</div>
+<span id="stats"></span><span class="zoomTip">滚轮 / 双指缩放</span></footer>
 </main>
 <aside class="right">
 <section id="properties" class="edit"></section>
@@ -248,23 +268,68 @@ exportBtn.addEventListener('click', async () => {
 });
 const stage = new KanyuStage($('stage'), 560, 560);
 stage.bgColor = null;
-let toolHint = '';
-const ed = createEditor(stage, rerender, () => $('type').value, () => unitsPerMeter, message => {
+let toolHint = '', warningTimer;
+function refreshEditor({outlineCommitted} = {}) {
+  clearTimeout(warningTimer);
+  $('hint').classList.remove('warning');
+  const saved = rerender();
+  // 正式图纸保存失败时保留草稿，便于重新打开后继续绘制。
+  if (saved && outlineCommitted) recovery.clear();
+}
+function warnEditor(message) {
+  clearTimeout(warningTimer);
+  $('hint').classList.add('warning');
   $('hint').textContent = message;
-  setTimeout(() => {
-    if ($('hint').textContent === message) $('hint').textContent = toolHint;
+  warningTimer=setTimeout(() => {
+    $('hint').classList.remove('warning');
+    if ($('hint').textContent === message) draftControls();
   }, 2800);
-});
+}
+const ed = createEditor(stage, refreshEditor, () => $('type').value, () => unitsPerMeter, warnEditor,
+  units => { unitsPerMeter=units; });
 let mode = 'report',
   fitScale = 1,
   ready = false;
 const year = new Date().getFullYear();
 let flowYear = year,
   unitsPerMeter = null;
+function selectPending(room) {
+  if (ed.busy()) return;
+  ed.selected = room;
+  setTool('select');
+  if (room) roomUse.reveal(room);
+  stage.render();
+  properties();
+  report();
+}
+const roomUse = installRoomUse(ed,stage,selectPending);
+const openSplit = installSplitPanel(ed, () => unitsPerMeter, () => {
+  setTool('select');
+  $('hint').textContent = selectedHint();
+});
+const openReshape = installReshapePanel(ed, () => unitsPerMeter, () => stage.rotation, kind => {
+  setTool('select');
+  $('hint').textContent = kind === 'point' ? '已添加折点 · 拖动新圆点调整墙角' : '已修改墙体 · 可撤销';
+});
+const recovery = installOutlineRecovery(ed, () => unitsPerMeter, () => setTool('outline'),
+  () => setTool('select'), warnEditor);
+const trace = createTracing($('imageTools'), ed, stage, layerSize);
+const precise = installPrecision($('precise'),ed,stage,()=>unitsPerMeter,()=>!!floorplanImg || !!meta.imageKey);
 let finding = null;
 stage.addOverlay('形势定位', (ctx) => {
   if (mode === 'report' && finding) drawFinding(ctx, finding, stage, ed.center);
 });
+const canvasControls = [...$('stageWrap').querySelectorAll('.north, .zoom, form, #roomUse')];
+function keepControlsClear(labels) {
+  for (const control of canvasControls) {
+    const box=control.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    const p=stage.screenToRotateLayer(box.left+box.width/2,box.top+box.height/2);
+    labels.push({
+      x:p.x+ed.center.x,y:p.y+ed.center.y,width:box.width/stage.scale,height:box.height/stage.scale,
+    });
+  }
+}
 let looseEnds = [];
 let activeId = 'demo',
   meta = {};
@@ -273,31 +338,36 @@ stage.addLayer(
   '户型图',
   (ctx) => {
     ctx.translate(-ed.center.x, -ed.center.y);
-    if (floorplanImg) drawFloorplanLayer(ctx, floorplanImg, layerSize);
+    const showImage = trace.paint(ctx,floorplanImg);
+    if (mode === 'edit' && ed.snap && !showImage && !stage.bgColor) paintGrid(ctx,stage,ed.center);
+    const editing = mode === 'edit' && !stage.bgColor;
+    const labels = [];
     paintPlan(
       ctx,
       ed.objects,
-      ed.selected,
+      stage.bgColor && mode === 'edit' ? null : ed.selected,
       stage.rotation,
       mode === 'edit',
-      floorplanImg ? 0.28 : 1,
+      showImage ? 0.28 : 1,
       stage.scale,
       mode === 'report' && ed.selected
         ? () => paintCoverage(ctx, ed.selected, ed.center, stage.rotation, stage.plateScale * innerR)
         : null,
+      { hover:ed.hover, interactive:editing && ed.tool==='select', labels:editing ? labels : undefined },
     );
-    if (mode === 'edit') {
+    if (editing) {
       ctx.save();
       ctx.strokeStyle = '#cf7023';
       ctx.lineWidth = 2/stage.scale;
       for (const p of looseEnds) {
         ctx.beginPath();
-        ctx.arc(p.x,p.y,6/stage.scale,0,Math.PI*2);
+        const selectedEnd = ed.tool === 'select' && ed.selected?.uid === p.uid;
+        ctx.arc(p.x,p.y,(selectedEnd ? 8.5 : 6)/stage.scale,0,Math.PI*2);
         ctx.stroke();
       }
       ctx.restore();
     }
-    if (mode === 'edit' && ed.erasePreview) {
+    if (editing && ed.erasePreview) {
       const p = ed.erasePreview;
       ctx.save();
       ctx.lineCap = 'butt';
@@ -308,8 +378,16 @@ stage.addLayer(
       ctx.lineTo(p.x2, p.y2);
       ctx.stroke();
       ctx.restore();
-    } else if (mode === 'edit') paintDimensions(ctx, ed.selected, stage.scale, stage.rotation, unitsPerMeter);
-    if (ed.anchor) {
+    } else if (editing && ed.selected && (ed.selected.w || ed.selected.type==='wall' || isOpening(ed.selected))) {
+      keepControlsClear(labels);
+      paintDimensions(ctx, ed.selected, stage.scale, stage.rotation, unitsPerMeter, {
+        stage, objects:ed.objects, center:ed.center, labels,
+        positionLines: canPositionSelection() ? positionLines(ed.objects,ed.selected,stage.rotation) : [],
+      });
+    }
+    if (editing && ed.tool === 'outline') paintOutline(ctx,stage,ed,unitsPerMeter);
+    if (editing) paintGuide(ctx,stage,ed,unitsPerMeter);
+    if (editing && ed.anchor && ed.tool !== 'outline') {
       ctx.fillStyle = '#157862';
       ctx.beginPath();
       ctx.arc(ed.anchor.x, ed.anchor.y, 5 / stage.scale, 0, 2 * Math.PI);
@@ -355,26 +433,54 @@ for (const layer of stage.layers.filter((l) => !l.rotate && l.name !== '定向')
     render(ctx);
   };
 }
-function zoom(s) {
-  stage.scale = Math.max(0.25, Math.min(6, s));
-  stage.onScaleChange(stage.scale);
-  stage.render();
+function toolbarHeight() {
+  const bar = canvasControls.find(el => !el.classList.contains('north') && el.offsetHeight);
+  return bar ? $('stageWrap').clientHeight - bar.offsetTop : 0;
 }
-stage.onScaleChange = (s) => ($('zoom').textContent = Math.round((s / fitScale) * 100) + '%');
-function fit() {
-  const box = $('stageWrap'),
-    w = box.clientWidth,
-    h = box.clientHeight;
-  stage.offsetX = 0;
-  stage.offsetY = -22;
+function zoom(s) {
+  if (ed.busy()) return;
+  const rect = stage.canvas.getBoundingClientRect();
+  const editing = mode === 'edit';
+  const focus = zoomFocus(stage, ed.center, editing && ed.tool === 'select' && ed.selected, editing ? toolbarHeight() : 0);
+  stage.zoomAt(s, rect.left + focus.x, rect.top + focus.y);
+}
+stage.onScaleChange = (s) => {
+  $('zoom').textContent = Math.round((s / fitScale) * 100) + '%';
+  $('plus').disabled = s >= 6;
+  $('minus').disabled = s <= stage.minScale;
+};
+function defaultView(w, h) {
+  if (mode === 'edit') {
+    const draft = ed.outline.points.length ? ed.outline.points : ed.anchor ? [ed.anchor] : [];
+    const frame = drawingFrame(ed.objects, ed.center, stage.rotation, trace.frame(floorplanImg), draft);
+    return editView(w, h, frame, toolbarHeight());
+  }
   const b = bounds(ed.objects),
     rad = Math.hypot(b.w / 2 + Math.abs(b.x - ed.center.x), b.h / 2 + Math.abs(b.y - ed.center.y));
-  const span = Math.max(mode === 'edit' ? 570 : 760 * stage.plateScale, rad * 2 + 48, floorplanImg ? 680 : 0);
-  fitScale = Math.max(0.25, Math.min(w, h - 58) / span);
-  stage.resize(w, h);
-  zoom(fitScale);
+  const span = Math.max(760 * stage.plateScale, rad * 2 + 48, trace.extent(floorplanImg,ed.center));
+  return { scale: Math.max(0.25, Math.min(w, h - 58) / span), offsetX: 0, offsetY: -22 };
 }
-new ResizeObserver(fit).observe($('stageWrap'));
+function fit(preserveView = false) {
+  const box = $('stageWrap'), w = box.clientWidth, h = box.clientHeight;
+  if (!w || !h) return;
+  const view = defaultView(w, h);
+  fitScale = view.scale;
+  // 超长图纸的全图倍率可能低于常用缩放下限，首次滚轮不应跳到 25%。
+  stage.minScale = Math.min(0.25, fitScale * 0.75);
+  if (!preserveView) {
+    Object.assign(stage, view);
+    stage.viewAdjusted = false;
+  } else {
+    stage.minScale = Math.min(stage.scale, stage.minScale);
+  }
+  stage.onScaleChange(stage.scale);
+  stage.resize(w, h);
+}
+new ResizeObserver(() => {
+  const box = $('stageWrap');
+  if (stage.w === box.clientWidth && stage.h === box.clientHeight) return;
+  fit(stage.viewAdjusted || ed.busy());
+}).observe($('stageWrap'));
 const LAYER_DEFS = [
   {
     key: '八宅',
@@ -939,14 +1045,18 @@ $('keepCopy').onclick = () => {
   if (createPlan(uniqueName(planList(),meta.name+' · 冲突副本'), {...currentState(),source:activeId})) conflict.close();
 };
 function showConflict() {
+  $('outlineStatus').hidden = true;
   $('status').textContent = '版本冲突 · 暂停保存';
   if ($('planDialog').open) $('planDialog').close();
+  if ($('versionsDialog').open) $('versionsDialog').close();
   if (!conflict.open) conflict.showModal();
   return false;
 }
 window.addEventListener('storage', e => {
-  if (ready && (e.key === planKey(activeId) || e.key === null) && localStorage.getItem(planKey(activeId)) !== savedSnapshot)
+  if (ready && (e.key === planKey(activeId) || e.key === null) && localStorage.getItem(planKey(activeId)) !== savedSnapshot) {
+    $('outlineStatus').hidden = true;
     $('status').textContent = '其他页面已更新';
+  }
 });
 function currentState() {
   return {
@@ -967,18 +1077,22 @@ function currentState() {
     layers: [...togWrap.querySelectorAll('input')].map((i) => i.checked),
     alpha: $('alpha').value,
     full: $('full').checked,
-    opacity: $('opacity').value,
+    tracing: ed.tracing,
+    opacity: String(ed.tracing.opacity),
   };
 }
 function saveKanyuState() {
   if (!ready) return;
   try {
     const state = updateFloor(building, currentState());
-    const next = saveIfCurrent(localStorage, activeId, savedSnapshot, state);
+    let backupFailed = false;
+    const next = saveIfCurrent(localStorage, activeId, savedSnapshot, state, () => {
+      backupFailed = true;
+    });
     if (next === null) return showConflict();
     savedSnapshot = next;
     localStorage.setItem('kanyu:active', JSON.stringify(activeId));
-    $('status').textContent = isDemo() ? '示例独立保存' : '已保存到本机';
+    $('status').textContent = backupFailed ? '已保存 · 自动备份失败' : isDemo() ? '示例独立保存' : '已保存到本机';
     return true;
   } catch {
     $('status').textContent = '本机保存失败';
@@ -996,8 +1110,10 @@ function read(key) {
 function openPlan(id, reset = false) {
   ready = false;
   const entry = refreshPlans(id);
+  endIndex=0;
   savedSnapshot = entry.snapshot;
   building = reset ? undefined : entry.building;
+  recovery.attach(activeId,building);
   if (new URL(location.href).searchParams.has('plan')) {
     const url = new URL(location.href);
     url.searchParams.set('plan', activeId);
@@ -1005,6 +1121,7 @@ function openPlan(id, reset = false) {
   }
   const state = reset ? {} : entry.state || {};
   meta = { name: entry.name, source: state.source, imageKey: imageOf(activeId, state) };
+  if (meta.imageKey === 'kanyu:image' && !read(meta.imageKey)) meta.imageKey = null;
   unitsPerMeter = state.unitsPerMeter || null;
   const objects = state.objects ?? (isDemo() ? sample() : []);
   $('doorSlider').value = state.doorDir ?? 180;
@@ -1013,7 +1130,6 @@ function openPlan(id, reset = false) {
   $('sizeSlider').value = state.size || 1;
   $('alpha').value = state.alpha || 0.65;
   $('full').checked = !!state.full;
-  $('opacity').value = state.opacity ?? 0.75;
   flowYear = state.flowYear && Math.abs(state.flowYear - year) <= 10 ? state.flowYear : year;
   baguaRot = state.baguaRot || 0;
   $('baguaRotSlider').value = baguaRot;
@@ -1021,7 +1137,7 @@ function openPlan(id, reset = false) {
   floorplanImg = null;
   $('restore').hidden = !isDemo();
   $('imageTools').hidden = true;
-  ed.load({ objects, center: state.center || { x: 0, y: 0 } });
+  ed.load({ objects, center: state.center || { x: 0, y: 0 }, tracing: traceSettings(state.tracing,state.opacity) });
   const saved = state.layers;
   togWrap.querySelectorAll('input').forEach((i, n) => {
     i.checked = Array.isArray(saved) ? saved[n] : (saved?.[LAYER_DEFS[n].key] ?? LAYER_DEFS[n].def);
@@ -1042,14 +1158,51 @@ function openPlan(id, reset = false) {
     if (src) loadImage(src);
   }
 }
+ed.onHoverChange = (hit) => {
+  if (mode !== 'edit' || ed.tool !== 'select' || $('hint').classList.contains('warning')) return;
+  $('hint').textContent = hit?.object === ed.selected && roomUse.active()
+    ? selectedHint()
+    : selectionHint(hit, ed.selected) || selectedHint();
+};
+function canPositionSelection() {
+  return movable(ed.selected) && (ed.tool === 'select' || (isOpening(ed.selected) && ed.tool === ed.selected.type));
+}
+function selectedHint() {
+  if (ed.tool === 'select') {
+    if (ed.selected?.type === 'wall') return '拖圆点改墙角，拖墙身或用方向键平移';
+    if (isItem(ed.selected)) return '拖动贴墙 · Alt 暂停吸附 · 方向键微调';
+    if (ed.selected && isOpening(ed.selected)) return '拖动定位 · 方向键微调 · Shift 加快';
+    if (ed.selected?.w) return '拖动圆点改宽深，拖动边线调共墙';
+    if (ed.selected?.type === 'unassigned') return (unitsPerMeter ? area(ed.selected)+' · ' : '')+'请选择用途';
+  }
+  return toolHint;
+}
+ed.onOutlineChange = () => {
+  clearTimeout(warningTimer);
+  $('hint').classList.remove('warning');
+  recovery.save();
+  draftControls();
+  properties();
+  stage.render();
+};
 function setTool(name) {
+  const outlineChanged = name === 'outline' || ed.tool === 'outline';
+  clearTimeout(warningTimer);
+  $('hint').classList.remove('warning');
+  stage.onDraw.cancel();
   ed.tool = name;
-  ed.anchor = null;
+  ed.finish();
+  if (name === 'outline') ed.selected = null;
   stage.setDrawMode(name !== 'pan');
+  if(name === 'select') stage.canvas.style.cursor='default';
   stage.render();
   document
     .querySelectorAll('[data-tool]')
-    .forEach((b) => b.classList.toggle('active', b.dataset.tool === name));
+    .forEach((b) => {
+      const active=b.dataset.tool === name;
+      b.classList.toggle('active',active);
+      b.setAttribute('aria-pressed',String(active));
+    });
   $('hint').textContent = toolHint =
     mode === 'report'
       ? '点击房间或家具查看分析'
@@ -1060,11 +1213,13 @@ function setTool(name) {
         : furniture[name]
           ? '点击放置' + furniture[name].name + ' · R 旋转'
           : {
-              select: '点选或拖动对象',
-              room: '拖出矩形定义房间',
+              select: '点选查看属性，拖动空白处平移',
+              measure: '点击两点或拖动，输入已知长度校尺',
+              outline: '依次点击墙角，闭合后生成房间',
+              room: '拖出矩形，或点左上角输入宽度和进深',
               mark: '点击标注房间中心',
               divider: '沿墙内画虚线，围合后指定用途 · 不阻挡炁流',
-              wall: '拖动画墙，或逐点连画 · Esc 结束',
+              wall: '拖动或逐点连画，点起点后可输入墙长',
               entry: '点击外墙放置唯一入户门',
               door: '点击墙体放置门',
               window: '点击墙体放置窗户',
@@ -1072,6 +1227,38 @@ function setTool(name) {
               pen: '拖动自由绘制',
               pan: '拖动画布',
             }[name];
+  draftControls();
+  if(outlineChanged) { recovery.sync(); properties(); }
+}
+function draftControls() {
+  precise.sync();
+  const pendingTitle = roomUse.sync(mode === 'edit');
+  $('plus').title = mode === 'edit' && ed.tool === 'select' && ed.selected ? '围绕选中对象放大' : '放大';
+  const { undo, redo } = ed.history();
+  $('undo').disabled = !undo;
+  $('redo').disabled = !redo;
+  const outline = ed.tool === 'outline';
+  $('outlineStatus').hidden = !(outline && ed.anchor && ['已保存到本机', '示例独立保存'].includes($('status').textContent));
+  $('finishPath').hidden = !(ed.anchor || ed.measurement || outline);
+  $('finishPath').textContent = outline ? '取消' : '结束';
+  $('measureForm').hidden = !ed.measurement;
+  $('scaleStatus').textContent = unitsPerMeter ? '已校尺 · 测距' : '未校尺 · 去校准';
+  if (mode !== 'edit' || $('hint').classList.contains('warning')) return;
+  $('modeTitle').textContent = outline ? '异形房间' : pendingTitle || tools[ed.tool]?.[0] || furniture[ed.tool]?.name || '编辑';
+  if(outline) {
+    const count=ed.outline.points.length;
+    $('hint').textContent = count ? count+' 个角 · '+(recovery.error() ? '草稿未保存' : ed.outline.chosen() ? '暂存中，待闭合' : '点击下一墙角') : toolHint;
+    return;
+  }
+  if (ed.measurement) {
+    const len = distance(ed.measurement.a, ed.measurement.b);
+    $('hint').textContent='测得 ' + lengthLabel(len,unitsPerMeter);
+    $('measuredMeters').value=unitsPerMeter ? +(len/unitsPerMeter).toFixed(4) : '';
+  } else {
+    $('hint').textContent = ed.anchor
+      ? (ed.tool === 'measure' ? '点击终点完成测距' : ed.tool==='room' ? '点击对角或输入宽度和进深' : '点击下一墙角或输入长度')
+      : selectedHint();
+  }
 }
 function setMode(next) {
   finding = null;
@@ -1092,11 +1279,16 @@ function area(o) {
   return ((o.rings ? areaOf(o.rings) : o.w * o.h) / unitsPerMeter ** 2).toFixed(1) + ' ㎡';
 }
 function properties() {
+  if (ed.tool === 'outline' && mode === 'edit') {
+    outlineProperties($('properties'),ed.outline,unitsPerMeter,$('type').selectedOptions[0].textContent);
+    return;
+  }
   const o = ed.selected;
   const unit = unitsPerMeter ? '米' : '图纸单位';
   const bound = o && isOpening(o) && binding(ed.objects, o);
   if (isItem(o)) {
     itemProperties(ed, data, stage.rotation, unitsPerMeter);
+    if (mode === 'edit') installPositionPanel($('properties'), ed, stage.rotation, unitsPerMeter);
     return;
   }
   $('properties').innerHTML =
@@ -1106,10 +1298,12 @@ function properties() {
     <b>${title(o)}</b>
     ${o.rings ? '<p>墙体围合 · ' + (unitsPerMeter ? area(o) + ' · ' : '') + '拖动已选墙的端点可调整相连墙角。分割或合并后请重新确认用途。</p>' : ''}
     ${ROOM_TYPES[o.type] || o.rings ? '<select aria-label="指定房间用途" id="changeType">' + (o.rings ? '<option value="unassigned">待定 · 选择用途</option>' : '') + types + '</select>' : ''}
+    ${mode === 'edit' && (o.w || o.rings) ? '<button id="splitRoom">分割房间</button>' : ''}
     ${o.w ? '<p>宽 × 高（' + unit + '）</p><div class="pair"><input type="number" id="width" step="any" min="0"><input type="number" id="height" step="any" min="0"></div>' : ''}
     ${isOpening(o) ? '<label>开口宽度（' + (unitsPerMeter ? '米' : '图纸单位') + '）<input id="spanInput" type="number" step="any" min="0" value="' + +(openingSpan(o) / (unitsPerMeter || 1)).toFixed(4) + '"></label>' : ''}
-    ${o.type === 'wall' ? '<label>墙长（' + unit + '）<input type="number" id="wallLength" step="any" min="0" value="' + +(Math.hypot(o.x2 - o.x, o.y2 - o.y) / (unitsPerMeter || 1)).toFixed(4) + '"></label><p>固定起点调整长度。拖动墙身可平移，按住 Alt 可独立拖动。</p>' : ''}
-    ${o.w ? '<p>拖动边线联动相邻房间，拖动内部移动整间房。</p>' : ''}
+    ${o.type === 'wall' ? '<label>墙长（' + unit + '）<input type="number" id="wallLength" step="any" min="0" value="' + +(Math.hypot(o.x2 - o.x, o.y2 - o.y) / (unitsPerMeter || 1)).toFixed(4) + '"></label><p>改长度时固定起点。拖墙身会平移相连的同一直线墙段，按住 Alt 再拖可单独移动。</p>' : ''}
+    ${mode === 'edit' && o.type === 'wall' && !o.virtual ? '<button id="reshapeWall">局部改墙 · 折点与凹凸</button>' : ''}
+    ${o.w ? '<p>拖边线可联动相邻房间。需要折点或凹凸时，先点击「转换为共用墙」，再选中墙段。</p>' : ''}
     ${isOpening(o) ? '<p>' + (bound ? '已绑定墙边，移动墙体时保持相对位置。' : '未绑定，拖到墙线上即可吸附。') + '按住 Alt 拖动可解除绑定。</p>' : ''}
     ${o.type === 'door' || o.type === 'entry' ? '<div class="pair"><button id="swing">反向开启</button><button id="flip">换铰链侧</button></div><p>圆点标出铰链，虚线弧表示开启范围。开向不影响宅向。</p>' : ''}
     ${bound ? '<button id="detach">解除绑定</button>' : ''}
@@ -1132,16 +1326,34 @@ function properties() {
     $('calibrate').onclick = () => {
       const input = $('meters');
       if (!input.value || !input.reportValidity() || !length) return;
-      unitsPerMeter = length / +input.value;
-      rerender();
+      ed.calibrate(length / +input.value);
     };
     $('clearScale').onclick = () => {
-      unitsPerMeter = null;
-      rerender();
+      ed.calibrate(null);
     };
   }
   if (!o) return;
+  if (mode === 'edit') installPositionPanel($('properties'), ed, stage.rotation, unitsPerMeter);
   $('remove').onclick = ed.remove;
+  if ($('splitRoom')) $('splitRoom').onclick = openSplit;
+  if ($('reshapeWall')) $('reshapeWall').onclick = openReshape;
+  const gap = mode === 'edit' && wallGap(ed.objects, o, unitsPerMeter, looseEnds);
+  if (gap) {
+    const join = document.createElement('button');
+    join.id = 'closeWallGap';
+    join.textContent = '补齐墙角 · ' + lengthLabel(gap.total, unitsPerMeter);
+    join.title = '沿墙延伸到交点，补齐后可撤销';
+    join.onmouseenter = join.onfocus = () => {
+      if (ed.busy()) return;
+      ed.guide = {a:gap.patches[0].from, b:{...gap.b,kind:'接到邻墙'},preview:true,join:true};
+      stage.render();
+    };
+    join.onmouseleave = join.onblur = () => {
+      if (ed.guide?.join) {ed.guide = null; stage.render();}
+    };
+    join.onclick = ed.closeGap;
+    $('switchBoundary').before(join);
+  }
   if ($('switchBoundary')) $('switchBoundary').onclick = ed.toggleDivider;
   if ($('spanInput'))
     $('spanInput').onchange = (e) => {
@@ -1160,9 +1372,10 @@ function properties() {
       }
       const resized = { ...o, span };
       fitOpening(ed.objects, resized);
-      if (overlapsOpening(ed.objects, resized, o)) {
+      const issue = openingIssue(ed.objects, resized, o);
+      if (issue) {
         e.target.value = openingSpan(o) / (unitsPerMeter || 1);
-        e.target.setCustomValidity('调整后会与其他门窗重叠，请先移动门窗');
+        e.target.setCustomValidity(issue + '，请先移动门窗或减小宽度');
         e.target.reportValidity();
         e.target.oninput = () => e.target.setCustomValidity('');
         return;
@@ -1190,11 +1403,9 @@ function properties() {
       ed.change(() => (o.thickness = Math.min(24, Math.max(1, +e.target.value))));
   if ($('changeType')) {
     $('changeType').value = o.type;
-    $('changeType').onchange = (e) =>
-      ed.change(() => {
-        o.type = e.target.value;
-        ed.unique(o);
-      });
+    $('changeType').onchange = (e) => {
+      if (ed.selected === o) ed.assignRoom(e.target.value);
+    };
   }
   if (o.w)
     for (const [id, key] of [
@@ -1244,7 +1455,10 @@ function breakdown(j) {
 function selectItem(item) {
   finding = null;
   ed.selected = item;
-  if (mode === 'edit') setTool('select');
+  if (mode === 'edit') {
+    setTool('select');
+    if (item) revealRoom(stage, ed.center, item);
+  }
   properties();
   report();
   stage.render();
@@ -1288,7 +1502,7 @@ function report() {
     flowYear = +e.target.value;
     rerender();
   };
-  const pending = ed.objects.filter((o) => o.type === 'unassigned');
+  const pending = ed.pendingRooms();
   const objects = [...ed.objects.filter((o) => ROOM_TYPES[o.type]), ...pending];
   $('listTitle').textContent = (mode === 'report' ? '空间解读' : '房间列表') + '　' + objects.length;
   $('list').innerHTML =
@@ -1314,35 +1528,41 @@ function report() {
       (b) =>
         (b.onclick = () => {
           const o = objects[+b.dataset.i];
-          if (o.type === 'unassigned' && mode !== 'edit') setMode('edit');
           finding = null;
-          ed.selected = o === ed.selected && o.type !== 'unassigned' ? null : o;
-          if (mode === 'edit') setTool('select');
+          if (o.type === 'unassigned') {
+            if (mode !== 'edit') setMode('edit');
+            selectPending(o);
+            return;
+          }
+          ed.selected = o === ed.selected ? null : o;
+          if (mode === 'edit') {
+            setTool('select');
+            if (ed.selected) revealRoom(stage, ed.center, ed.selected);
+          }
           stage.render();
           properties();
           report();
-          if (o.type === 'unassigned') {
-            $('changeType').focus();
-            $('properties').scrollIntoView({ block: 'nearest' });
-          } else if (mode === 'report')
+          if (mode === 'report')
             $('list').querySelector('.coverage')?.scrollIntoView({ block: 'nearest' });
         }),
     );
 }
 let lastSelection = null;
 function rerender() {
+  trace.sync();
+  for (const o of ed.objects) if (!o.uid) o.uid = newId();
   looseEnds = mode === 'edit' ? freeEnds(ed.objects) : [];
   $('wallCheck').hidden = !looseEnds.length;
-  $('wallCheck').textContent = '橙圈标出 ' + looseEnds.length + ' 个未连接墙端。若为开放隔墙，可忽略。';
+  $('wallCheck').textContent = looseEnds.length + ' 个自由墙端 · 逐个定位 ›';
   $('sharedWalls').hidden = !ed.objects.some(o => o.w);
   $('wallGuide').hidden = $('sharedWalls').hidden;
   const deg = +$('doorSlider').value,
     build = +$('yearInput').value || 2010;
   stage.rotation = (+$('rotSlider').value * Math.PI) / 180;
+  draftControls();
   stage.plateScale = +$('sizeSlider').value;
   $('sizeVal').textContent = Math.round(stage.plateScale * 100) + '%';
   $('rotVal').textContent = $('rotSlider').value + '°';
-  for (const o of ed.objects) if (!o.uid) o.uid = newId();
   const analysis = analyzeState({
     objects: ed.objects,
     center: ed.center,
@@ -1354,9 +1574,17 @@ function rerender() {
   });
   rooms = analysis.rooms;
   Object.assign(data, analysis);
+  if (ed.tool === 'outline' && ed.selected?.rings) setTool('select');
   if (isItem(ed.selected) && Object.hasOwn(furniture, ed.tool)) setTool('select');
-  if (mode === 'edit' && (isItem(ed.selected) || (ed.selected && isOpening(ed.selected))) && lastSelection !== ed.selected)
-    requestAnimationFrame(() => $('properties').scrollIntoView({ block: 'start' }));
+  if (mode === 'edit' && ed.selected?.type==='unassigned' && (ed.tool==='wall'||ed.tool==='divider')) {
+    setTool('select');
+    $('hint').textContent = selectedHint();
+  }
+  if (mode === 'edit' && ed.selected && lastSelection !== ed.selected) {
+    if (roomUse.active()) roomUse.reveal(ed.selected);
+    if (isItem(ed.selected) || isOpening(ed.selected) || (ed.tool === 'select' && ed.selected.type === 'wall'))
+      requestAnimationFrame(() => $('properties').scrollIntoView({ block: 'start' }));
+  }
   lastSelection = ed.selected;
   if (mode === 'report') {
     const index = finding ? data.layout?.map((g) => g.rows.indexOf(finding)) : [];
@@ -1367,7 +1595,7 @@ function rerender() {
 
   $('doorInfo').textContent = deg + '° · ' + data.xuankong.zuoshan + '山' + data.xuankong.chaoxiang + '向';
   $('stats').textContent =
-    rooms.length + (ed.objects.some(o=>o.virtual) ? ' 个功能区　·　' : ' 个房间　·　') + data.bazhai.zuoGua + '宅　·　' + $('doorInfo').textContent;
+    (rooms.length + ed.objects.filter(o=>o.rings && o.type==='unassigned').length) + (ed.objects.some(o=>o.virtual) ? ' 个功能区　·　' : ' 个房间　·　') + data.bazhai.zuoGua + '宅　·　' + $('doorInfo').textContent;
   stage.render();
   renderInfoPanel();
   renderDescPanels();
@@ -1376,7 +1604,7 @@ function rerender() {
   renderJiuxingGrid();
   properties();
   report();
-  saveKanyuState();
+  return saveKanyuState();
 }
 
 function loadImage(src) {
@@ -1414,10 +1642,11 @@ function requireSave() {
   alert('未能保存当前方案，请检查本机存储空间。图纸仍在当前页面。');
   return false;
 }
-function createPlan(name, source) {
+function createPlan(name, source, restoring=false) {
   const id = newId();
   try {
-    localStorage.setItem(planKey(id), JSON.stringify({...updateFloor(source?.source === activeId ? building : null, source || {}), name, mode: 'edit' }));
+    const record = restoring || source?.floors ? source : updateFloor(source?.source === activeId ? building : null, source || {});
+    localStorage.setItem(planKey(id), JSON.stringify({...record, name, mode:'edit'}));
   } catch {
     alert('存储空间不足，未创建方案。原方案仍保留。');
     return false;
@@ -1427,11 +1656,17 @@ function createPlan(name, source) {
 }
 function setImage(key) {
   const previous = meta.imageKey;
+  const settings = ed.tracing;
   meta.imageKey = key;
+  ed.tracing = traceSettings();
   if (!requireSave()) {
     meta.imageKey = previous;
+    ed.tracing = settings;
     return false;
   }
+  ed.resetHistory();
+  trace.sync();
+  draftControls();
   releaseImage(localStorage, previous);
   return true;
 }
@@ -1495,6 +1730,11 @@ $('simulatePlan').onclick = () => {
   target.searchParams.set('kanyu',activeId);
   location.assign(target.href);
 };
+installVersions({
+  current: () => ({id:activeId,name:meta.name,snapshot:savedSnapshot}),
+  save: requireSave,
+  create: (name,state) => createPlan(name,state,true),
+});
 installPlans({
   plans: planList,
   current: () => planList().find((p) => p.id === activeId),
@@ -1516,16 +1756,38 @@ installPlans({
       source = meta.source;
     if (id !== activeId || localStorage.getItem(planKey(id)) !== savedSnapshot) return showConflict();
     localStorage.removeItem(planKey(id));
+    clearPlanVersions(localStorage,id,building);
+    recovery.remove(id);
     releaseImage(localStorage, key);
     openPlan(source || 'demo');
   },
 });
 nav.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+function focusObject(o,p=bounds([o])) {
+  ed.selected=o;
+  setTool('select');
+  const x=p.x-ed.center.x,y=p.y-ed.center.y,r=stage.rotation;
+  stage.offsetX=-(x*Math.cos(r)-y*Math.sin(r))*stage.scale;
+  stage.offsetY=-(x*Math.sin(r)+y*Math.cos(r))*stage.scale;
+  stage.viewAdjusted=true;
+  properties();
+  stage.render();
+}
+let endIndex=0;
+$('wallCheck').onclick=()=>{
+  if (!looseEnds.length) return;
+  const i=endIndex++ % looseEnds.length, p=looseEnds[i];
+  const wall=ed.objects.find(o=>o.uid===p.uid);
+  if (!wall) return;
+  focusObject(wall,p);
+  $('hint').textContent=(i+1)+' / '+looseEnds.length+' · 拖动橙圈处的端点连接墙体，开放隔墙可忽略';
+};
 $('sharedWalls').onclick = () => {
   if (!confirm('将当前图纸的所有矩形房间转为墙线，合并重合边。转换后请拖动墙体调整房间，分割或合并的空间需重新指定用途。可撤销。')) return;
-  if (ed.convertRooms()) setTool('erase');
+  if (ed.convertRooms()) setTool('select');
 };
 document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
+  if (b.dataset.tool === 'outline') return recovery.open();
   if (b.dataset.tool === 'divider' && ed.objects.some(o=>o.w)) {
     if (!confirm('绘制分区线需要先将矩形房间转换为共用墙。转换后可拖动墙体调整房间，操作可撤销。') || !ed.convertRooms()) return;
   }
@@ -1533,9 +1795,29 @@ document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
 });
 $('type').value = 'living';
 $('type').onchange = () => {
-  if (ed.tool !== 'mark') setTool('room');
+  if (ed.tool === 'outline') ed.onOutlineChange();
+  else if (ed.tool !== 'mark') setTool('room');
 };
-$('snap').onchange = (e) => (ed.snap = e.target.checked);
+$('jumpPanel').onclick=()=>{
+  if (window.scrollY>80) window.scrollTo(0,0);
+  else $('properties').scrollIntoView({block:'start'});
+};
+window.addEventListener('scroll',()=>{ $('jumpPanel').textContent=window.scrollY>80?'工具':'属性'; }, {passive:true});
+$('snap').onchange = e => {ed.snap=e.target.checked; trace.sync(); stage.render();};
+$('ortho').onchange = e => {ed.ortho=e.target.checked;};
+$('finishPath').onclick = () => {
+  const cancelOutline = ed.tool === 'outline';
+  setTool('select');
+  if (cancelOutline) recovery.clear();
+};
+$('scaleStatus').onclick = () => setTool('measure');
+$('measureForm').onsubmit = e => {
+  e.preventDefault();
+  if (!ed.measurement || !e.target.reportValidity()) return;
+  const units=distance(ed.measurement.a,ed.measurement.b)/Number($('measuredMeters').value);
+  setTool('select');
+  ed.calibrate(units);
+};
 $('autoCenter').onclick = () => {
   ed.recenter();
   fit();
@@ -1543,11 +1825,11 @@ $('autoCenter').onclick = () => {
 $('center').onclick = () => setTool('center');
 $('undo').onclick = ed.undo;
 $('redo').onclick = ed.redo;
-$('fit').onclick = fit;
+$('fit').onclick = () => { if (!ed.busy()) fit(); };
 $('plus').onclick = () => zoom(stage.scale * 1.15);
 $('minus').onclick = () => zoom(stage.scale / 1.15);
 $('expand').onclick = () => wrap.classList.toggle('expanded');
-for (const id of ['rotSlider', 'sizeSlider', 'doorSlider', 'full', 'alpha', 'opacity'])
+for (const id of ['rotSlider', 'sizeSlider', 'doorSlider', 'full', 'alpha'])
   $(id).oninput = rerender;
 $('yearInput').onchange = (e) => {
   e.target.value = Math.min(2223, Math.max(1864, Math.round(+e.target.value || 2010)));
@@ -1555,8 +1837,24 @@ $('yearInput').onchange = (e) => {
 };
 togWrap.onchange = saveKanyuState;
 window.addEventListener('keydown', (e) => {
+  if ($('versionsDialog').open || $('splitDialog').open || $('reshapeDialog').open) return;
+  if (e.key === 'Escape' && roomUse.active() && !conflict.open && !$('planDialog').open && !ed.busy()) {
+    e.preventDefault();
+    roomUse.dismiss();
+    return;
+  }
+  if (e.key === 'Escape' && ed.tool === 'outline' && !document.querySelector('dialog[open]')) {
+    $('finishPath').click();
+    return;
+  }
+  if (e.key === 'Escape' && ed.measurement && !conflict.open) {setTool('select');return;}
   if (conflict.open || $('planDialog').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'Escape') {
+    if (ed.busy() || ed.anchor) {
+      stage.onDraw.cancel();
+      setTool('select');
+      return;
+    }
     stage.onDraw.cancel();
     if (finding) {
       finding = null;
@@ -1565,7 +1863,34 @@ window.addEventListener('keydown', (e) => {
     wrap.classList.remove('expanded');
     setTool(mode === 'edit' ? 'select' : 'pan');
   }
-  if (mode !== 'edit') return;
+  if (mode !== 'edit' || ed.busy() || precise.type(e)) return;
+  if (ed.tool === 'outline' && ed.anchor && !e.isComposing && !e.target.isContentEditable) {
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      if (!e.repeat) ed.undo();
+      return;
+    }
+    if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+      e.preventDefault();
+      ed.outline.close();
+      return;
+    }
+  }
+  if (canPositionSelection() && Object.hasOwn(directions, e.key) &&
+      !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !e.target.isContentEditable && !e.defaultPrevented) {
+    e.preventDefault();
+    ed.moveSelected({ kind: 'nudge', key: e.key, fast: e.shiftKey, repeat: e.repeat });
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='d' && isItem(ed.selected)) {
+    e.preventDefault();
+    if (!e.repeat) duplicateSelection(ed);
+    return;
+  }
+  if (e.key === 'Enter' && ed.anchor && e.target.tagName!=='BUTTON') {
+    setTool('select');
+    return;
+  }
   if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && isItem(ed.selected)) {
     ed.change(() => (ed.selected.angle = normalize(ed.selected.angle + 45)));
   }
@@ -1586,7 +1911,8 @@ $('stage').onclick = (e) => {
   }
   if (ed.selected?.type === 'unassigned') {
     setMode('edit');
-    $('changeType').focus();
+    roomUse.reveal(ed.selected);
+    stage.render();
     return;
   }
   if (ed.selected && ROOM_TYPES[ed.selected.type]) {
@@ -1608,6 +1934,22 @@ $('stage').onclick = (e) => {
 };
 const requestedPlan = new URLSearchParams(location.search).get('plan');
 openPlan(requestedPlan && planList().some(p=>p.id===requestedPlan)?requestedPlan:read('kanyu:active') || (read('kanyu:state') ? 'mine' : 'demo'));
+const returnQuery = new URLSearchParams(location.search);
+if (returnQuery.get('edit') === '1' && activeId === requestedPlan) {
+  setMode('edit');
+  if (returnQuery.get('calibrate') === '1') setTool('measure');
+  else {
+    const uid = returnQuery.get('focus');
+    const target = uid && ed.objects.find(o => o.uid === uid);
+    if (target) {
+      focusObject(target, looseEnds.find(p=>p.uid===target.uid));
+      $('hint').textContent = '已定位' + title(target) + '，拖动或修改属性后重新模拟';
+    }
+  }
+  const url = new URL(location.href);
+  for (const key of ['edit','focus','calibrate']) url.searchParams.delete(key);
+  history.replaceState(null,'',url);
+}
 setCompassMode('luopan');
 updateSky();
 

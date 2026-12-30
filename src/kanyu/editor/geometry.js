@@ -16,20 +16,47 @@ export function inside(rings, { x, y }) {
     }
   return hit;
 }
+
+// 相邻顶点高度之间，每条边的横坐标随高度线性变化。用带内中线排序，
+// 取上下两端的横坐标，便可比较斜墙、凹形、内院的实际重叠，不把贴边算进去。
+function section(rings, low, high) {
+  const y = (low + high) / 2;
+  const cuts = [];
+  for (const ring of rings)
+    ring.forEach(([a, b], i) => {
+      const [c, d] = ring[(i + 1) % ring.length];
+      if (b > y === d > y) return;
+      const x = (v) => a + ((v - b) * (c - a)) / (d - b);
+      cuts.push([x(low), x(high)]);
+    });
+  return cuts.sort(([a, b], [c, d]) => a + b - (c + d));
+}
+
+export function roomOverlap(a, b) {
+  const ys = [...new Set([...a.rings, ...b.rings].flat().map((p) => p[1]))].sort((x, y) => x - y);
+  // 两个有宽度的区间若全程不相交，必有一个始终位于另一个左侧。
+  const before = (right, left) => right[0] <= left[0] + EPS && right[1] <= left[1] + EPS;
+  for (let k = 1; k < ys.length; k++) {
+    if (ys[k] - ys[k - 1] <= EPS) continue;
+    const left = section(a.rings, ys[k - 1], ys[k]);
+    const right = section(b.rings, ys[k - 1], ys[k]);
+    for (let i = 1, j = 1; i < left.length && j < right.length; ) {
+      if (before(left[i], right[j - 1])) i += 2;
+      else if (before(right[j], left[i - 1])) j += 2;
+      else return true;
+    }
+  }
+  return false;
+}
+
 // 使用水平截线找内部标注点，避免凹形房间的质心落在房外。
 function label(rings) {
   const ys = [...new Set(rings.flat().map((p) => p[1]))].sort((a, b) => a - b);
   let best = -1,
     point;
   for (let i = 1; i < ys.length; i++) {
-    const y = (ys[i] + ys[i - 1]) / 2,
-      xs = [];
-    for (const r of rings)
-      r.forEach(([a, b], k) => {
-        const [c, d] = r[(k + 1) % r.length];
-        if (b > y !== d > y) xs.push(a + ((c - a) * (y - b)) / (d - b));
-      });
-    xs.sort((a, b) => a - b);
+    const y = (ys[i] + ys[i - 1]) / 2;
+    const xs = section(rings, y, y).map(([x]) => x);
     for (let j = 1; j < xs.length; j += 2) {
       const score = (xs[j] - xs[j - 1]) * (ys[i] - ys[i - 1]);
       if (score > best) {
@@ -156,15 +183,36 @@ export function closedRooms(walls) {
     for (const first of start.links) {
       let a = start,
         b = first;
-      const poly = [];
+      if (a.seen.has(b)) continue;
+      // 游走可能沿悬空墙或连接内外环的墙原路折返。重复到达顶点时
+      // 单独取出闭环，舍弃往返段，避免房间标签和归宫被未封闭的隔断改变。
+      const path = [];
+      const indices = new Map();
+      const visit = (n) => {
+        if (indices.has(n)) {
+          const loop = path.splice(indices.get(n));
+          for (const vertex of loop) indices.delete(vertex);
+          const poly = loop.map((v) => v.p);
+          if (poly.length > 2) {
+            const corners = poly.filter((p, i) => {
+              const prev = poly[(i + poly.length - 1) % poly.length];
+              const next = poly[(i + 1) % poly.length];
+              return Math.abs(cross(sub(p, prev), sub(next, p))) > EPS;
+            });
+            if (signed(corners) > EPS) faces.push(corners);
+          }
+        }
+        indices.set(n, path.length);
+        path.push(n);
+      };
       while (!a.seen.has(b)) {
         a.seen.add(b);
-        poly.push(a.p);
+        visit(a);
         const next = b.links[(b.links.indexOf(a) + b.links.length - 1) % b.links.length];
         a = b;
         b = next;
       }
-      if (signed(poly) > EPS) faces.push(poly);
+      visit(a);
     }
   // 嵌套闭环从最近外层中扣除。相邻面内部不相交。
   faces.sort((a, b) => signed(a) - signed(b));

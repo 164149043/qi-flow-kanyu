@@ -1,4 +1,5 @@
 import { floorView } from './floors.js';
+import { appendVersion, imageKeys, listVersions } from './versions.js';
 import { sample, isItem } from './schema.js';
 import { ROOM_TYPES } from '../kanyu/core/fengshui/geju.js';
 const prefix = 'kanyu:plan:';
@@ -36,9 +37,47 @@ export function releaseImage(storage, key) {
   if (
     !listPlans(storage).some(
       (p) => imageOf(p.id, p.state) === key || p.state?.floors?.some((f) => f.imageKey === key),
-    )
+    ) &&
+    !listVersions(storage).some((row) => imageKeys(row.state).includes(key))
   )
     storage.removeItem(key);
+}
+
+function removeVersions(storage, rows, building) {
+  const images = new Set(imageKeys(building));
+  for (const row of rows) {
+    storage.removeItem(row.key);
+    for (const key of imageKeys(row.state)) images.add(key);
+  }
+  for (const key of images) releaseImage(storage, key);
+}
+
+export function clearPlanVersions(storage, id, building) {
+  removeVersions(storage, listVersions(storage, id), building);
+}
+
+export function removeVersion(storage, id, key) {
+  removeVersions(
+    storage,
+    listVersions(storage, id).filter((row) => row.key === key),
+  );
+}
+
+function recordVersion(storage, id, before, options) {
+  const state = { ...before };
+  if (!state.floors && !state.objects) state.objects = legacyObjects(state);
+  if (id === 'mine' && state.imageKey === undefined && storage.getItem('kanyu:image')) {
+    state.imageKey = 'kanyu:image';
+  }
+  const written = appendVersion(storage, id, newId(), state, options);
+  if (written?.expired.length) removeVersions(storage, written.expired);
+  return written?.key;
+}
+
+export function saveManualVersion(storage, id, snapshot, name) {
+  if (!snapshot || storage.getItem(planKey(id)) !== snapshot)
+    throw Error('图纸已更新，请载入最新数据再保存版本。');
+  return recordVersion(storage, id, JSON.parse(snapshot), { name: name.trim() });
 }
 function legacyObjects(state) {
   return [
@@ -84,7 +123,7 @@ export function availablePlans(storage) {
 }
 
 // 比较打开时读取的原文，兼容尚未携带修订号的旧标签和删除操作。
-export function saveIfCurrent(storage, id, snapshot, state) {
+export function saveIfCurrent(storage, id, snapshot, state, onBackupError) {
   const key = planKey(id);
   const previous = snapshot && JSON.parse(snapshot);
   const next = JSON.stringify({ ...state, revision: newId() });
@@ -92,5 +131,14 @@ export function saveIfCurrent(storage, id, snapshot, state) {
   if (previous?.revision && JSON.stringify({ ...state, revision: previous.revision }) === snapshot)
     return snapshot;
   storage.setItem(key, next);
+  // 当前方案写入成功且通过旧标签检测后，再尝试保存变更前的版本。
+  if (previous) {
+    try {
+      recordVersion(storage, id, previous, { after: state });
+    } catch (error) {
+      // 浏览器配额不足时优先保留当前方案，单独告知备份失败。
+      onBackupError?.(error);
+    }
+  }
   return next;
 }

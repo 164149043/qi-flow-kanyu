@@ -1,0 +1,109 @@
+#precise:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 12px;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  background: #fffefa;
+  border: 1px solid #abc7bb;
+  border-radius: 12px;
+  padding: 8px 12px 6px;
+  box-shadow: 0 3px 15px #2345361c;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 13px;
+  color: var(--pine);
+  white-space: nowrap;
+}
+#precise [hidden] {
+  display: none;
+}
+#precise:not([hidden]):has(#roomDepth:not([hidden])) {
+  grid-template-columns: auto auto auto auto;
+}
+#precise:not([hidden]) ~ .zoom {
+  display: none;
+}
+#precise label:not([hidden]),
+#directions:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+#precise input {
+  width: 90px;
+  padding: 6px 7px;
+  font-variant-numeric: tabular-nums;
+}
+#precise input:focus {
+  outline: 2px solid #7eae9a;
+  outline-offset: 1px;
+}
+#precise button {
+  color: var(--pine);
+  padding: 5px 9px;
+  background: #eef5f0;
+  border-color: #cddfd5;
+}
+#directions button {
+  font-size: 18px;
+  line-height: 1;
+  min-height: 34px;
+  min-width: 35px;
+}
+#precise button:hover,
+#precise button:focus-visible,
+#precise #makeRoom {
+  background: var(--pine);
+  color: white;
+}
+#drawNote {
+  grid-column: 1/-1;
+  color: var(--muted2);
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.4;
+}
+@media (max-width: 1000px) {
+  #precise:not([hidden]) {
+    padding: 6px;
+    font-size: 12px;
+    gap: 4px;
+    bottom: 5px;
+  }
+  #precise input {
+    width: 72px;
+    font-size: 14px;
+  }
+  #precise button {
+    padding: 4px 6px;
+  }
+  #directions button {
+    min-width: 31px;
+  }
+  #directions:not([hidden]) {
+    gap: 3px;
+  }
+}
+
+@media (max-width: 410px) {
+  #precise input {
+    width: 63px;
+    padding: 5px 3px;
+  }
+  #precise input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  #precise label:not([hidden]) {
+    gap: 3px;
+  }
+}
+
+#precise button span {
+  display: inline-block;
+  transform: rotate(var(--draw-angle, 0rad));
+}

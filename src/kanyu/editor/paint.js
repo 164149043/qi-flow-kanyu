@@ -1,8 +1,10 @@
-import { opening, cutWalls } from './layout.js';
+import { opening } from './layout.js';
+import { fillWalls } from './wall-junctions.js';
+import { paintHandles } from './handles.js';
 import { crosses, doorSwingSide, isOpening } from '../../plan/schema.js';
-import { isItem, hitItem } from './furniture.js';
+import { isItem, overlaps } from './furniture.js';
 import { order, inside } from './geometry.js';
-import { edges, title, roomRings, openingSpan } from './model.js';
+import { edges, title, roomRings, openingFootprint, openingSpan } from './model.js';
 import { ROOM_TYPES } from '../core/fengshui/geju.js';
 const ink = '#304542',
   green = '#157862',
@@ -56,7 +58,7 @@ function furnishing(c, o) {
   }
   c.restore();
 }
-function drawItem(c, o, selected) {
+function drawItem(c, o, selected, hover, scale) {
   c.save();
   c.translate(o.x, o.y);
   c.rotate((o.angle * Math.PI) / 180);
@@ -98,10 +100,11 @@ function drawItem(c, o, selected) {
     }
   }
   c.scale(60 / w, 40 / d);
-  if (selected) {
-    c.strokeStyle = green;
-    c.lineWidth = 2.5;
-    c.strokeRect(-w / 2 - 2, -d / 2 - 2, w + 4, d + 4);
+  if (selected || hover) {
+    const pad = 2 / scale;
+    c.strokeStyle = selected ? green : '#409f86';
+    c.lineWidth = (selected ? 2.5 : 1.5) / scale;
+    c.strokeRect(-w / 2 - pad, -d / 2 - pad, w + 2 * pad, d + 2 * pad);
   }
   const y = selected ? -d / 2 - 6 : 0;
   c.beginPath();
@@ -160,7 +163,9 @@ export function paintCoverage(c, o, center, rotation, r) {
   }
   c.restore();
 }
-export function paintPlan(c, objects, selected, rotation, editing, opacity, scale, overlay) {
+export function paintPlan(c, objects, selected, rotation, editing, opacity, scale, overlay, feedback) {
+  const interactive = editing && feedback?.interactive !== false;
+  const hover = interactive && feedback?.hover;
   const rooms = objects.filter((o) => ROOM_TYPES[o.type] || o.rings);
   for (const o of rooms.filter((o) => o.rings)) {
     c.save();
@@ -184,16 +189,23 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
       c.restore();
     }
   const items = objects.filter(isItem);
-  for (const o of items) if (o !== selected) drawItem(c, o, false);
-  if (isItem(selected)) drawItem(c, selected, true);
+  for (const o of items) if (o !== selected) drawItem(c, o, false, o === hover?.object, scale);
+  if (isItem(selected)) drawItem(c, selected, true, false, scale);
   const partitions = objects
     .filter((o) => o.w || o.type === 'wall')
-    .flatMap((o) => edges(o).map(([x, y, u, v]) => ({ a: [x, y], b: [u, v], thickness: o.thickness || 5 })));
+    .flatMap((o) =>
+      edges(o).map(([x, y, u, v]) => ({
+        a: [x, y],
+        b: [u, v],
+        thickness: o.thickness || 5,
+        virtual: o.virtual,
+      })),
+    );
   c.strokeStyle = ink;
   const fixtures = objects.filter(isOpening);
   const holes = fixtures.filter((o) => !o.detached).map(opening);
-  function strokeWalls(o) {
-    if (o.points) {
+  function strokeWalls(o, side) {
+    if (o.points || o.virtual) {
       for (const e of edges(o)) line(c, ...e);
       return;
     }
@@ -203,30 +215,51 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
           [x, y],
           [u, v],
         ]);
-    for (const [p, q] of cutWalls(walls, holes)) line(c, ...p, ...q);
-    // 平头线段不会伸入门洞，矩形角点单独补齐。
-    if (o.w) {
-      c.fillStyle = c.strokeStyle;
-      const d = c.lineWidth;
-      for (const [[x, y]] of walls) {
-        if (!fixtures.some((f) => !f.detached && Math.hypot(f.x - x, f.y - y) <= openingSpan(f) / 2))
-          c.fillRect(x - d / 2, y - d / 2, d, d);
-      }
-    }
+    const lines = side == null ? walls : [walls[side]];
+    fillWalls(
+      c,
+      lines.map(([a, b]) => ({ a, b, thickness: c.lineWidth })),
+      holes,
+      c.strokeStyle,
+    );
   }
   c.lineCap = 'butt';
+  fillWalls(
+    c,
+    partitions.filter((o) => !o.virtual),
+    holes,
+    ink,
+  );
   for (const o of objects) {
-    c.lineWidth = o.thickness || (o.type === 'pen' ? 2 : 5);
     if (o.virtual) {
       if (editing || o === selected) {
         c.save();
-        c.setLineDash([6/scale,4/scale]);
+        c.setLineDash([6 / scale, 4 / scale]);
         c.strokeStyle = '#177e89';
-        c.lineWidth = 1.8/scale;
-        line(c,o.x,o.y,o.x2,o.y2);
+        c.lineWidth = 1.8 / scale;
+        line(c, o.x, o.y, o.x2, o.y2);
         c.restore();
       }
-    } else if (!o.rings) strokeWalls(o);
+    } else if (o.type === 'pen') {
+      c.lineWidth = o.thickness || 2;
+      strokeWalls(o);
+    }
+  }
+  function emphasize(o, side, active) {
+    c.save();
+    if (o.virtual) c.setLineDash([6 / scale, 4 / scale]);
+    c.strokeStyle = active ? '#16846338' : '#16846325';
+    c.lineWidth = (o.virtual ? 1.8 / scale : o.thickness || 5) + (active ? 7 : 5) / scale;
+    strokeWalls(o, side);
+    c.lineWidth = (active ? 3.5 : 2.5) / scale;
+    c.strokeStyle = active ? '#0b8663' : '#409f86';
+    strokeWalls(o, side);
+    c.restore();
+  }
+  if (hover?.object && hover.object !== selected) {
+    const o = hover.object;
+    if (o.type === 'wall') emphasize(o, undefined, false);
+    else if (o.w && hover.side >= 0 && hover.side < 4) emphasize(o, hover.side, false);
   }
   if (selected && !isItem(selected) && !isOpening(selected)) {
     c.save();
@@ -235,25 +268,30 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
     c.fillStyle = '#1e987421';
     if (selected.w)
       c.fillRect(selected.x - selected.w / 2, selected.y - selected.h / 2, selected.w, selected.h);
-    if (selected.virtual) c.setLineDash([6/scale,4/scale]);
-    strokeWalls(selected);
-    c.setLineDash([]);
-    if (!selected.rings && !edges(selected).length) c.strokeRect(selected.x - 17, selected.y - 17, 34, 34);
-    if (editing && (selected.w || selected.type === 'wall')) {
-      for (const [x, y] of selected.w
-        ? edges(selected)
-        : [
-            [selected.x, selected.y],
-            [selected.x2, selected.y2],
-          ]) {
-        c.fillStyle = '#fff';
-        c.fillRect(x - 4, y - 4, 8, 8);
-        c.strokeRect(x - 4, y - 4, 8, 8);
-      }
+    if (interactive && (selected.w || selected.type === 'wall')) {
+      emphasize(selected, undefined, true);
+    } else {
+      if (selected.virtual) c.setLineDash([6 / scale, 4 / scale]);
+      strokeWalls(selected);
+      c.setLineDash([]);
     }
+    if (!selected.rings && !edges(selected).length) c.strokeRect(selected.x - 17, selected.y - 17, 34, 34);
     c.restore();
   }
   overlay?.();
+  const occupied = [...items, ...fixtures.flatMap((o) => openingFootprint(o, objects))];
+  if (isItem(selected)) {
+    const a = (selected.angle * Math.PI) / 180,
+      d = selected.depth / 2 + 6;
+    occupied.push({
+      x: selected.x + d * Math.sin(a),
+      y: selected.y - d * Math.cos(a),
+      angle: 0,
+      width: 20,
+      depth: 20,
+    });
+  }
+  const labelAngle = (-rotation * 180) / Math.PI;
   for (const o of rooms) {
     c.save();
     const s = title(o),
@@ -266,40 +304,34 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
       };
       const width = o.w || extent(0),
         height = o.h || extent(1);
-      for (const d of [0.28, -0.28]) {
+      for (const d of [0.14, -0.14, 0.28, -0.28]) {
         for (const p of [
           { x: o.x, y: o.y + d * height },
           { x: o.x + d * width, y: o.y },
+          { x: o.x + d * width, y: o.y + d * height },
+          { x: o.x + d * width, y: o.y - d * height },
         ])
           if (!o.rings || inside(o.rings, p)) positions.push(p);
       }
     }
     const base = Math.max(1, Math.min(1.6, 11 / (14 * scale)));
-    let label, k, fallback;
+    let label, k;
+    // 房名保持水平，校准后不能仅按中心点判断它是否压住旋转家具。
     for (k of [base, base * 0.8, base * 0.6]) {
-      const clear = positions.filter(
-        (p) =>
-          !partitions.some(({ a, b, thickness }) =>
-            crosses(
-              {
-                x: p.x,
-                y: p.y,
-                angle: (-rotation * 180) / Math.PI,
-                width: w * k + thickness,
-                depth: 24 * k + thickness,
-              },
-              a,
-              b,
-            ),
-          ),
-      );
-      if (clear.length && !fallback) fallback = { label: clear[0], k };
-      label = clear.find(
-        (p) => !items.some((t) => hitItem({ ...t, width: t.width + 34, depth: t.depth + 28 }, p)),
-      );
+      label = positions.find(({ x, y }) => {
+        const box = { x, y, angle: labelAngle, width: w * k, depth: 24 * k };
+        if (
+          partitions.some(({ a, b, thickness }) =>
+            crosses({ ...box, width: box.width + thickness, depth: box.depth + thickness }, a, b),
+          )
+        )
+          return false;
+        const pad = 6 / scale;
+        const padded = { ...box, width: box.width + pad, depth: box.depth + pad };
+        return !occupied.some((t) => overlaps(t, padded));
+      });
       if (label) break;
     }
-    if (!label && fallback) ({ label, k } = fallback);
     if (!label && !o.w && !o.rings) {
       label = o;
       k = base;
@@ -308,6 +340,8 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
       c.restore();
       continue;
     }
+    occupied.push({ x: label.x, y: label.y, width: w * k, depth: 24 * k, angle: labelAngle });
+    feedback?.labels?.push({ x: label.x, y: label.y, width: w * k, height: 24 * k });
     c.translate(label.x, label.y);
     c.rotate(-rotation);
     c.scale(k, k);
@@ -325,11 +359,12 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
     c.rotate((o.angle * Math.PI) / 180);
     const win = o.type === 'window',
       r = openingSpan(o) / 2;
-    if (o === selected && editing) {
-      c.strokeStyle = green;
-      c.lineWidth = 1.5 / scale;
-      c.setLineDash([4 / scale, 3 / scale]);
-      c.strokeRect(-r - 2, -6, 2 * r + 4, 12);
+    if ((o === selected && editing) || o === hover?.object) {
+      const pad = 3 / scale;
+      c.strokeStyle = o === selected ? green : '#409f86';
+      c.lineWidth = (o === selected ? 2 : 1.5) / scale;
+      if (o === selected) c.setLineDash([4 / scale, 3 / scale]);
+      c.strokeRect(-r - pad, -3 - pad, 2 * r + 2 * pad, 6 + 2 * pad);
       c.setLineDash([]);
     }
     if (!win && !doorSwingSide(o, objects)) c.scale(1, -1);
@@ -362,6 +397,7 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
     }
     c.restore();
   }
+  if (interactive) paintHandles(c, selected, objects, scale, hover);
 }
 export function paintRing(c, bazhai, r, analysis, scale) {
   for (let i = 0; i < 8; i++) {
