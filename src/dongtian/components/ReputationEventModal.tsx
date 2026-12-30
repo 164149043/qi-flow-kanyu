@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { AdventureResult, PlayerStats } from '../types';
+import { type AdventureResult, type PlayerStats } from '../types';
 import { Modal } from './common';
 import {
   getRealmEventRewardMultiplier,

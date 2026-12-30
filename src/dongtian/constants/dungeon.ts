@@ -3,7 +3,7 @@
  * 多层地宫探索：每层3选1，奖励递增，风险递增
  */
 
-import { PlayerStats, RealmType, Item } from '../types';
+import { type PlayerStats, RealmType, type Item } from '../types';
 import { REALM_DATA, REALM_ORDER } from './realms';
 
 // 地宫层数范围

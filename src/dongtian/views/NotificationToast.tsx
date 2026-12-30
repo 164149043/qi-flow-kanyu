@@ -1,6 +1,6 @@
 import React from 'react';
 import { Gift } from 'lucide-react';
-import { LogEntry } from '../types';
+import { type LogEntry } from '../types';
 
 interface PurchaseSuccessProps {
   item: string;

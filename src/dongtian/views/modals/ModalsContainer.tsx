@@ -1,12 +1,12 @@
 import React, { Suspense, lazy, useMemo } from 'react';
 import {
-  PlayerStats,
-  Shop,
-  GameSettings,
-  Item,
-  ShopItem,
-  CultivationArt,
-  Recipe,
+  type PlayerStats,
+  type Shop,
+  type GameSettings,
+  type Item,
+  type ShopItem,
+  type CultivationArt,
+  type Recipe,
 } from '../../types';
 import { useUIStore, useModals } from '../../store';
 import { useShallow } from 'zustand/react/shallow';

@@ -11,11 +11,11 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import {
-  Shop,
-  ShopItem,
-  Item,
-  PlayerStats,
-  ItemRarity,
+  type Shop,
+  type ShopItem,
+  type Item,
+  type PlayerStats,
+  type ItemRarity,
   ItemType,
 } from '../types';
 import { REALM_ORDER, RARITY_MULTIPLIERS } from '../constants/index';

@@ -1,4 +1,4 @@
-import { PlayerStats, RealmType, SectRank } from '../types';
+import { type PlayerStats, RealmType, SectRank } from '../types';
 import { REALM_DATA, INITIAL_ITEMS, TALENTS, getRealmMaxExp } from '../constants/index';
 import { clampSpiritualRoot } from './numberUtils';
 import { combineTalentEffects } from './talentUtils';

@@ -3,7 +3,7 @@
  * 包含天劫配置、渡劫阶段、死亡概率计算等
  */
 
-import { RealmType, ItemRarity, EquipmentSlot, Item } from '../types';
+import { RealmType, type ItemRarity, EquipmentSlot, type Item } from '../types';
 
 // ==================== 天劫系统配置 ====================
 

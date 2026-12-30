@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Modal from './common/Modal';
 import { AlertTriangle, BookOpen, Bug, FlaskConical, Heart, Plus, Search, Sword, Trash2 } from 'lucide-react';
-import { CultivationArt, Item, ItemType, PlayerStats, RealmType } from '../types';
+import { type CultivationArt, type Item, ItemType, type PlayerStats, RealmType } from '../types';
 import { CULTIVATION_ARTS, INITIAL_ITEMS, REALM_ORDER } from '../constants';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { showInfo, showSuccess } from '../utils/toastUtils';

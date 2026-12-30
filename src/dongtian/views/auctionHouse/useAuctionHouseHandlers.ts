@@ -6,7 +6,7 @@
 
 import type { PlayerStats, MarketItem } from '../../types';
 import { useGameStore, useUIStore } from '../../store';
-import { createPlayerListing, restoreFromListing, generateMarketItems } from '../../services/auctionService';
+import { settleListings, createPlayerListing, restoreFromListing, generateMarketItems } from '../../services/auctionService';
 import { getRandomSellerName } from '../../constants/auctionHouse';
 import { addItemToInventory } from '../../utils/inventoryUtils';
 
@@ -27,7 +27,10 @@ export function useTradeMarketHandlers(
   const storeSetMarketItems = useUIStore((state) => state.setMarketItems);
 
   const player = props?.player ?? storePlayer;
-  const setPlayer = props?.setPlayer ?? storeSetPlayer;
+  const setPlayer = (update: (p: PlayerStats) => PlayerStats) => {
+    if (props?.setPlayer) props.setPlayer(update);
+    else storeSetPlayer(p => p && update(p));
+  };
   const addLog = props?.addLog ?? storeAddLog;
   const setIsTradeMarketOpen = props?.setIsTradeMarketOpen ??
     ((open: boolean) => storeSetModal('isTradeMarketOpen', open));
@@ -44,21 +47,17 @@ export function useTradeMarketHandlers(
   };
 
   /**
-   * 单机随机买家收购：挂单满 90 秒后，每次结算每条 25% 概率被路过的散修买走，
+   * 单机随机买家收购：挂单满 90 秒后，每次结算每条最高 25% 概率被路过的散修买走，
    * 灵石即时入账（替代原联机模式的服务端 payout 结算）。
    */
-  const settlePlayerSales = (p: PlayerStats) => {
-    const items = getItems();
-    const now = Date.now();
-    const sold: MarketItem[] = [];
-    const kept: MarketItem[] = [];
-    for (const it of items) {
-      if (it.sellerId !== 'player') { kept.push(it); continue; }
-      if (now - (it.listedAt || 0) < 90_000) //TEST { kept.push(it); continue; }
-      if (Math.random() < 0.25) sold.push(it); else kept.push(it);
-    }
-    if (sold.length === 0) return;
-    const earnings = sold.reduce((sum, it) => sum + it.price * (it.quantity || 1), 0);
+  const persistTrade = () => {
+    const state = useGameStore.getState();
+    if (state.settings.autoSave) state.saveGame();
+  };
+
+  const settlePlayerSales = () => {
+    const { sold, kept, earnings } = settleListings(getItems(), Date.now());
+    if (!sold.length) return;
     setItems(kept);
     setPlayer((prev) =>
       prev ? { ...prev, spiritStones: (Number(prev.spiritStones) || 0) + earnings } : prev
@@ -67,12 +66,13 @@ export function useTradeMarketHandlers(
       addLog(`你上架的【${it.name}】x${it.quantity || 1} 被${getRandomSellerName()}购走。`, 'gain');
     }
     addLog(`交易行售出结算：共入账 ${earnings} 灵石。`, 'special');
+    persistTrade();
   };
 
   /** 打开交易行：先结算随机买家收购，再补一批 NPC 货源 */
   const handleOpenTradeMarket = async () => {
     if (!player) return;
-    settlePlayerSales(player);
+    settlePlayerSales();
     restockMarket(player);
   };
 
@@ -94,6 +94,7 @@ export function useTradeMarketHandlers(
     // 刷新时重置到第一页
     restockMarket(player);
     addLog(`你花费 ${refreshCost} 灵石刷新了交易行。`, 'gain');
+    persistTrade();
   };
 
   /** 购买物品：联机先服务端确认再对齐本地，避免双扣/双发 */
@@ -137,11 +138,12 @@ export function useTradeMarketHandlers(
     setPlayer((prev) => (prev ? applyPurchasedItem(prev, item) : prev));
     setItems(items.filter((i) => i.id !== itemId));
     addLog(`你以 ${item.price} 灵石购得了【${item.name}】！`, 'special');
+    persistTrade();
   };
 
   /** 玩家上架自己的物品 */
   const handleListItem = async (itemId: string, price: number, quantity: number = 1) => {
-    if (!player || price <= 0) return;
+    if (!player || !Number.isSafeInteger(price) || price <= 0) return;
 
     const inventory = player.inventory;
     const sourceItem = inventory.find((i) => i.id === itemId);
@@ -172,6 +174,7 @@ export function useTradeMarketHandlers(
     // 添加到交易行
     setItems([...getItems(), listing]);
     addLog(`你成功将【${sourceItem.name}】x${listingQuantity} 上架，售价 ${price} 灵石。`, 'gain');
+    persistTrade();
   };
 
   /** 玩家下架自己的物品 */
@@ -186,20 +189,22 @@ export function useTradeMarketHandlers(
       if (!prev) return prev;
       return {
         ...prev,
-        inventory: addItemToInventory(prev.inventory, restored, restored.quantity || 1, {
-          realm: prev.realm, realmLevel: prev.realmLevel,
-        }),
+        // 下架归还原装备，保留强化、词缀和 ID，避免再次按境界缩放。
+        inventory: restored.isEquippable
+          ? [...prev.inventory, restored]
+          : addItemToInventory(prev.inventory, restored, restored.quantity || 1),
       };
     });
 
     setItems(items.filter((i) => i.id !== marketItemId));
     addLog(`已将【${listing.name}】从交易行下架，放回背包。`, 'normal');
+    persistTrade();
   };
 
   /** 免费同步市场数据（购买tab切换时自动调用）；顺带结算随机买家收购，无 NPC 货物时补货 */
   const handleSyncMarket = async () => {
     if (!player) return;
-    settlePlayerSales(player);
+    settlePlayerSales();
     const npcItems = getItems().filter((i) => i.sellerId !== 'player');
     if (npcItems.length === 0) {
       restockMarket(player);

@@ -1,7 +1,7 @@
 import React from 'react';
 import {
-  PlayerStats,
-  Item,
+  type PlayerStats,
+  type Item,
   ItemType,
   RealmType,
   SectRank,
@@ -18,11 +18,11 @@ import {
 } from '../../constants/index';
 import { getLocalDateString } from '../../utils/dateUtils';
 import { getPlayerTotalStats } from '../../utils/statUtils';
-import { RandomSectTask } from '../../services/randomService';
-import { AdventureResult } from '../../types';
+import { type RandomSectTask } from '../../services/randomService';
+import { type AdventureResult } from '../../types';
 import { addItemToInventory } from '../../utils/inventoryUtils';
 import { sectTaskUtils } from '../../utils/sectTaskUtils';
-import { CultivationArt } from '../../types';
+import { type CultivationArt } from '../../types';
 
 interface UseSectHandlersProps {
   player: PlayerStats;

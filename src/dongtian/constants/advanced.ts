@@ -3,7 +3,7 @@
  * 包含筑基奇物、天地精华、天地之髓、规则之力等进阶物品定义
  */
 
-import { FoundationTreasure, HeavenEarthEssence, HeavenEarthMarrow, LongevityRule } from '../types';
+import { type FoundationTreasure, type HeavenEarthEssence, type HeavenEarthMarrow, type LongevityRule } from '../types';
 
 // 筑基奇物系统
 export const FOUNDATION_TREASURES: Record<string, FoundationTreasure> = {

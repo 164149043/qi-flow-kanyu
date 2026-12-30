@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useMemo } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { getPlayerTotalStats } from '../utils/statUtils';
 
 interface UsePassiveRegenerationParams {

@@ -6,13 +6,14 @@
 
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
-import { PlayerStats, LogEntry, GameSettings } from '../types';
+import { type PlayerStats, type LogEntry, type GameSettings } from '../types';
 import { createInitialPlayer } from '../utils/playerUtils';
 import { uid } from '../utils/gameUtils';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { TALENTS } from '../constants/index';
 import { initializeEventTemplateLibrary } from '../services/adventureTemplateService';
 import {
+  type SaveData,
   loadGameData,
   saveGameData,
   ensurePlayerStatsCompatibility,
@@ -50,22 +51,14 @@ function loadInitialSettings(): GameSettings {
 
 // 检查是否有存档
 function checkHasSave(): boolean {
-  try {
-    const localSave = loadGameData();
-    if (localSave) {
-      return true;
-    }
-    const saved = localStorage.getItem(STORAGE_KEYS.SAVE);
-    return saved !== null;
-  } catch {
-    return false;
-  }
+  return !!loadGameData();
 }
 
 // Store 状态接口
 interface GameState {
   // 状态
   hasSave: boolean;
+  saveFailed: boolean;
   gameStarted: boolean;
   player: PlayerStats | null;
   settings: GameSettings;
@@ -102,7 +95,8 @@ export const useGameStore = create<GameState>()(
   subscribeWithSelector((set, get) => ({
     // 初始状态
     hasSave: checkHasSave(),
-    gameStarted: checkHasSave(),
+    saveFailed: false,
+    gameStarted: false,
     player: null,
     settings: loadInitialSettings(),
     logs: [],
@@ -172,29 +166,10 @@ export const useGameStore = create<GameState>()(
     // 保存游戏
     saveGame: () => {
       const state = get();
-      if (!state.player) return;
-
-      try {
-        const saveData = {
-          player: state.player,
-          logs: state.logs,
-          timestamp: Date.now(),
-          lastActiveTime: Date.now(),
-        };
-
-        saveGameData(state.player, state.logs, useUIStore.getState().marketItems);
-
-        // 同时保存到旧存档系统（兼容性）
-        localStorage.setItem(STORAGE_KEYS.SAVE, JSON.stringify(saveData));
-
-        // 保存设置
-        localStorage.setItem(
-          STORAGE_KEYS.SETTINGS,
-          JSON.stringify(state.settings)
-        );
-      } catch (error) {
-        console.error('保存存档失败:', error);
-      }
+      if (!state.player || !state.gameStarted) return;
+      if (state.settings.difficulty === 'hard' && (state.player.hp <= 0 || state.player.lifespan <= 0)) return;
+      const ok = saveGameData(state.player, state.logs, useUIStore.getState().marketItems, state.settings.difficulty);
+      if (state.saveFailed !== !ok) set({ saveFailed: !ok });
     },
 
     // 加载游戏
@@ -207,18 +182,7 @@ export const useGameStore = create<GameState>()(
         initializeEventTemplateLibrary(true);
         console.log('加载存档时重新生成事件模板库');
 
-        let savedData = loadGameData();
-
-        // 如果没有，尝试从旧存档系统加载（兼容性）
-        if (!savedData) {
-          const saved = localStorage.getItem(STORAGE_KEYS.SAVE);
-          if (saved) {
-            savedData = JSON.parse(saved);
-            // 如果从旧系统加载成功，统一迁移到单存档结构
-            if (savedData) saveGameData(savedData.player, savedData.logs || []);
-          }
-        }
-
+        const savedData = loadGameData();
         if (savedData) {
           // 使用统一的兼容性处理函数
           const loadedPlayer = ensurePlayerStatsCompatibility(savedData.player);
@@ -243,8 +207,10 @@ export const useGameStore = create<GameState>()(
             timestamp: Date.now(),
           } : null;
 
+          useUIStore.setState({ awaitBreakthrough: finalPlayer.exp >= finalPlayer.maxExp, requestBreakthrough: false });
           set({
             player: finalPlayer,
+            settings: { ...state.settings, difficulty: savedData.difficulty ?? state.settings.difficulty },
             // 加载时同样限制日志条数，兼容旧的超大存档
             logs: offlineLogEntry
               ? [...(savedData.logs || []).slice(-MAX_LOG_COUNT), offlineLogEntry]
@@ -253,10 +219,8 @@ export const useGameStore = create<GameState>()(
             hasSave: true,
           });
 
-          // 恢复交易行数据
-          if (savedData.marketItems) {
-            useUIStore.getState().setMarketItems(savedData.marketItems);
-          }
+          useUIStore.getState().setMarketItems(savedData.marketItems ?? []);
+          if (offlineLog) get().saveGame();
         } else {
           set({
             hasSave: false,
@@ -285,26 +249,38 @@ export const useGameStore = create<GameState>()(
         .map((id) => TALENTS.find((t) => t.id === id))
         .filter(Boolean);
       const talentNames = selectedTalents.map((t) => t!.name).join('、');
-      const talentDescriptions = selectedTalents.map((t) => `【${t!.name}】${t!.description}`).join('；');
 
       const initialLogs: LogEntry[] = [
         {
           id: uid(),
-          text: '欢迎来到修仙世界。你的长生之路就此开始。',
+          text: '山门初开 · 炼气一层',
           type: 'special',
           timestamp: Date.now(),
         },
         {
           id: uid(),
-          text: `你天生拥有天赋：${talentNames}。${talentDescriptions}`,
-          type: 'special',
+          text: `你携一柄凡铁剑入山，寻得一座无人居住的洞府。石壁上留着半卷吐纳法，卷末画了一条通往山崖的小径。\n随身天赋 · ${talentNames}`,
+          type: 'normal',
+          timestamp: Date.now(),
+        },
+        {
+          id: uid(),
+          text: '打坐可积累修为。第一次历练后，回到手记查看「山崖旧居」。',
+          type: 'gain',
           timestamp: Date.now(),
         },
       ];
 
       const newSettings = { ...state.settings, difficulty };
 
+      if (!saveGameData(newPlayer, initialLogs, [], difficulty)) {
+        window.alert('无法保存新角色，请检查浏览器存储空间。原存档已保留。');
+        return;
+      }
+      useUIStore.setState({ marketItems: [], awaitBreakthrough: false, requestBreakthrough: false });
+      get().setSettings(newSettings);
       set({
+        saveFailed: false,
         player: newPlayer,
         logs: initialLogs,
         settings: newSettings,
@@ -312,27 +288,30 @@ export const useGameStore = create<GameState>()(
         hasSave: true,
       });
 
-      // 立即保存新游戏
-      try {
-        const saveData = {
-          player: newPlayer,
-          logs: initialLogs,
-          timestamp: Date.now(),
-          lastActiveTime: Date.now(),
-        };
-        saveGameData(newPlayer, initialLogs);
-        localStorage.setItem(STORAGE_KEYS.SAVE, JSON.stringify(saveData));
-        localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(newSettings));
-      } catch (error) {
-        console.error('保存游戏失败:', error);
-      }
     },
   }))
 );
 
-// ============================================
-// 使用 subscribe 订阅状态变化，实现防抖自动保存
-// ============================================
+export function currentSnapshot(): SaveData | null {
+  const { player, logs, settings } = useGameStore.getState();
+  if (!player) return null;
+  const timestamp = Date.now();
+  const marketItems = useUIStore.getState().marketItems.filter(i => i.sellerId === 'player');
+  return { player, logs, marketItems, timestamp, lastActiveTime: timestamp, difficulty: settings.difficulty };
+}
+
+// 导入后在重新挂载前停掉旧角色的全部保存入口，包括 pagehide。
+export function importSnapshot(data: SaveData): boolean {
+  const state = useGameStore.getState();
+  const player = ensurePlayerStatsCompatibility(data.player);
+  const difficulty = data.difficulty ?? state.settings.difficulty;
+  if (!saveGameData(player, data.logs, data.marketItems, difficulty)) return false;
+  if (saveTimeoutId) clearTimeout(saveTimeoutId);
+  saveTimeoutId = null;
+  useGameStore.setState({ player: null, gameStarted: false, hasSave: true, logs: [] });
+  useUIStore.getState().setMarketItems([]);
+  return true;
+}
 
 // 防抖保存的状态管理
 let saveTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -356,9 +335,8 @@ function debouncedSave() {
     return;
   }
 
-  // 计算防抖延迟：如果距离上次保存超过5秒，使用较短的延迟
-  const timeSinceLastSave = Date.now() - lastSaveTime;
-  const debounceDelay = timeSinceLastSave > 5000 ? 1000 : 3000;
+  // 连续自动操作也必须定期落盘。
+  const debounceDelay = Math.max(0, Math.min(1500, lastSaveTime + 8000 - Date.now()));
 
   // 清除之前的定时器
   if (saveTimeoutId) {
@@ -378,7 +356,8 @@ useGameStore.subscribe(
   (player, prevPlayer) => {
     // 只在 player 真正变化时触发（排除初始加载）
     if (player && prevPlayer && player !== prevPlayer) {
-      debouncedSave();
+      if (player.realm !== prevPlayer.realm || player.realmLevel !== prevPlayer.realmLevel) performSave();
+      else debouncedSave();
     }
   },
   { equalityFn: Object.is }
@@ -398,7 +377,7 @@ useGameStore.subscribe(
 
 // 页面卸载前保存
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', () => {
     // 清除待执行的防抖保存
     if (saveTimeoutId) {
       clearTimeout(saveTimeoutId);

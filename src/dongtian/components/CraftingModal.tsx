@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { PlayerStats, Recipe, Item, ItemType, EquipmentSlot, ItemRarity } from '../types';
+import { type PlayerStats, type Recipe, type Item, ItemType, EquipmentSlot, type ItemRarity } from '../types';
 import { PILL_RECIPES, DISCOVERABLE_RECIPES, ALCHEMY_SUCCESS_BASE, ALCHEMY_LEVEL_SUCCESS_BONUS, ALCHEMY_EXP_REQUIREMENTS, ALCHEMY_LEVEL_STAT_BONUS } from '../constants/index';
 import { FlaskConical, CircleOff, Hammer, Combine, Trash2, Plus, Zap, Star, Shield } from 'lucide-react';
 import { Modal } from './common';

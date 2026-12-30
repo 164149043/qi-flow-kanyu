@@ -1,6 +1,6 @@
 import { clearSaveData } from '../utils/saveManagerUtils';
 import { useUIStore } from '../store';
-import { PlayerStats, LogEntry } from '../types';
+import { type PlayerStats, type LogEntry } from '../types';
 
 interface UseRebirthParams {
   setPlayer: (player: PlayerStats | null) => void;

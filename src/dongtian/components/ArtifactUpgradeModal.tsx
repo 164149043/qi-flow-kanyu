@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Item, PlayerStats } from '../types';
+import { type Item, type PlayerStats } from '../types';
 import {
   UPGRADE_MATERIAL_NAME,
   UPGRADE_STONE_NAME,

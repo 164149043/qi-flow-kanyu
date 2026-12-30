@@ -3,7 +3,7 @@
  * 统一管理所有稀有度相关的样式和工具函数，避免在多个组件中重复定义
  */
 
-import { ItemRarity } from '../types';
+import { type ItemRarity } from '../types';
 
 /**
  * 获取稀有度的颜色类名（用于文本）

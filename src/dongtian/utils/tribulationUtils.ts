@@ -1,4 +1,4 @@
-import { PlayerStats, TribulationState, TribulationResult } from '../types';
+import { type PlayerStats, type TribulationState, type TribulationResult } from '../types';
 import {
   TRIBULATION_CONFIG,
   calculateTribulationDeathProbability,

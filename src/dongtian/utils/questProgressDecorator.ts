@@ -1,4 +1,4 @@
-import { DailyQuestType } from '../types';
+import { type DailyQuestType } from '../types';
 
 /**
  * 任务进度更新器接口

@@ -11,7 +11,7 @@ import {
   Star,
   Check,
 } from 'lucide-react';
-import { Talent } from '../../types';
+import { type Talent } from '../../types';
 import { getRarityColor, getRarityTextColor, getRarityBadge } from '../../utils/rarityUtils';
 import { getStatLabel, formatStatValue } from '../../utils/talentUtils';
 

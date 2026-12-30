@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Sword, Shield, Zap, Heart, Sparkles, PartyPopper, Skull } from 'lucide-react';
-import { PlayerStats, DaoCombiningChallengeState } from '../types';
+import { type PlayerStats, type DaoCombiningChallengeState } from '../types';
 import { HEAVEN_EARTH_SOUL_BOSSES, DAO_COMBINING_CHALLENGE_CONFIG } from '../constants/index';
 import { executePlayerAction, executeEnemyTurn, checkBattleEnd, calculateBattleRewards } from '../services/battleService';
 import { Modal } from './common';

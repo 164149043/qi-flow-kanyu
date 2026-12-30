@@ -1,4 +1,4 @@
-import { Item, ItemType, ItemRarity, EquipmentSlot, RealmType } from '../types';
+import { type Item, ItemType, type ItemRarity, EquipmentSlot, RealmType } from '../types';
 import { uid } from './gameUtils';
 import { inferItemTypeAndSlot, normalizeItemEffect, adjustItemStatsByRealm } from './itemUtils';
 import { getItemFromConstants } from './itemConstantsUtils';

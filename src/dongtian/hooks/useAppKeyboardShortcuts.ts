@@ -5,8 +5,8 @@
 
 import { useMemo } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats } from '../types';
-import { KeyboardShortcut } from './useKeyboardShortcuts';
+import { type PlayerStats } from '../types';
+import { type KeyboardShortcut } from './useKeyboardShortcuts';
 import { getShortcutConfig, configToShortcut } from '../utils/shortcutUtils';
 import { useUIStore } from '../store/uiStore';
 

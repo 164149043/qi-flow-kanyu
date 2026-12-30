@@ -1,7 +1,7 @@
 /**
  * 灵兽苑 · 灵兽远征常量与地点配置
  */
-import { Item, ItemType } from '../types';
+import { type Item, ItemType } from '../types';
 import { createReforgeStoneItem } from './tower';
 import { getItemFromConstants } from '../utils/itemConstantsUtils';
 import { uid } from '../utils/gameUtils';

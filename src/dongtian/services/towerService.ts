@@ -3,13 +3,13 @@
  * 处理爬塔挑战判定、战力演算、首通奖励结算与每日扫荡逻辑
  */
 
-import { PlayerStats, Item } from '../types';
+import { type PlayerStats, type Item } from '../types';
 import {
   getTowerFloorConfig,
   calculateTowerDailySweep,
   createReforgeStoneItem,
   createComprehensionScrollItem,
-  TowerFloorConfig,
+  type TowerFloorConfig,
 } from '../constants/tower';
 import { getPlayerTotalStats } from '../utils/statUtils';
 import { addItemToInventory } from '../utils/inventoryUtils';

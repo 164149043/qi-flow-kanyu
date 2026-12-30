@@ -1,4 +1,4 @@
-import { ShopItem, ShopType, ItemType, ItemRarity, EquipmentSlot, RealmType } from '../types';
+import { type ShopItem, ShopType, ItemType, type ItemRarity, EquipmentSlot, RealmType } from '../types';
 import { REALM_ORDER, FOUNDATION_TREASURES, HEAVEN_EARTH_ESSENCES, HEAVEN_EARTH_MARROWS } from '../constants/index';
 import { uid } from '../utils/gameUtils';
 import { getItemFromConstants } from '../utils/itemConstantsUtils';

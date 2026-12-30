@@ -8,12 +8,12 @@ import {
   ArrowRight,
   FastForward} from 'lucide-react';
 import {
-  BattleState,
-  PlayerAction,
-  Item,
-  PlayerStats,
+  type BattleState,
+  type PlayerAction,
+  type Item,
+  type PlayerStats,
   RealmType,
-  DifficultyMode,
+  type DifficultyMode,
 } from '../types';
 import {
   executePlayerAction,
@@ -23,7 +23,7 @@ import {
   calculateBattleRewards,
 } from '../services/battleService';
 import { BATTLE_POTIONS, FOUNDATION_TREASURES, HEAVEN_EARTH_ESSENCES, HEAVEN_EARTH_MARROWS, LONGEVITY_RULES, CULTIVATION_ARTS } from '../constants/index';
-import { BattleSkill } from '../types';
+import { type BattleSkill } from '../types';
 import { useUIStore } from '../store/uiStore';
 import BattleResultSummary from './BattleResultSummary';
 

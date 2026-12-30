@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { DifficultyMode, TalentCategory, FATE_POINTS_TOTAL, PlayerStats } from '../types';
+import { type DifficultyMode, type TalentCategory, FATE_POINTS_TOTAL, type PlayerStats } from '../types';
 import { TALENTS } from '../constants/index';
 import {
   Sparkles,
@@ -15,11 +15,7 @@ import { showError } from '../utils/toastUtils';
 import { rollSpiritualRoots } from '../utils/playerUtils';
 import { readBaziRoots, HOUR_OPTIONS, ROOT_ATTRIBUTE_HINT, LUNAR_DAY_NAMES, getLunarMonthOptions, type BaziReading } from '../utils/baziRoots';
 import { STORAGE_KEYS } from '../constants/storageKeys';
-import {
-  saveGameData,
-  importSave,
-  ensurePlayerStatsCompatibility,
-} from '../utils/saveManagerUtils';
+import { handleImportSave } from '../utils/importGame';
 import {
   calculateTotalFateCost,
   getRemainingFatePoints,
@@ -94,7 +90,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
 
   // 改命：重掷道号与五行灵根
   const handleReRollFate = () => {
-    setPlayerName(generateRandomDaoName());
+
     setSpiritualRoots(rollSpiritualRoots());
     setBaziReading(null);
   };
@@ -231,90 +227,14 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
     onStart(playerName.trim(), selectedTalentIds, difficulty, spiritualRoots);
   };
 
-  const handleImportSave = async (
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const fileName = file.name.toLowerCase();
-    if (!fileName.endsWith('.json') && !fileName.endsWith('.txt')) {
-      showError('请选择 .json 或 .txt 格式的存档文件！');
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const saveData = importSave(text);
-
-      if (!saveData) {
-        showError('存档文件格式错误！请确保文件内容是有效的JSON格式。');
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
-        return;
-      }
-
-      if (!saveData.player || !Array.isArray(saveData.logs)) {
-        showError('存档数据格式错误！缺少必要的数据字段。');
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
-        return;
-      }
-
-      try {
-        const success = saveGameData(
-          ensurePlayerStatsCompatibility(saveData.player),
-          saveData.logs || []
-        );
-
-        if (!success) {
-          showError('保存存档失败，请重试！');
-          if (fileInputRef.current) {
-            fileInputRef.current.value = '';
-          }
-          return;
-        }
-      } catch (error) {
-        console.error('保存存档失败:', error);
-        showError(`保存存档失败：${error instanceof Error ? error.message : '未知错误'}，请重试！`);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
-      }
-    } catch (error) {
-      console.error('导入存档失败:', error);
-      showError(
-        `导入存档失败！错误信息: ${error instanceof Error ? error.message : '未知错误'}，请检查文件格式是否正确。`
-      );
-    }
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
   const handleImportClick = () => {
     fileInputRef.current?.click();
-  };
-
-  // 保存难度选择到 localStorage
-  const saveDifficulty = (newDifficulty: DifficultyMode) => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      const settings = saved ? JSON.parse(saved) : {};
-      settings.difficulty = newDifficulty;
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
-    } catch (error) {
-      console.error('保存难度设置失败:', error);
-    }
   };
 
   const handleDifficultyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newDifficulty = e.target.value as DifficultyMode;
     setDifficulty(newDifficulty);
-    saveDifficulty(newDifficulty);
+
   };
 
   // 步骤是否可进入下一步
@@ -323,7 +243,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
   const canProceed = currentStep === 0 ? canProceedStep0 : currentStep === 1 ? canProceedStep1 : true;
 
   return (
-    <div className="fixed inset-0 bg-gradient-to-br from-stone-900 via-stone-800 to-stone-900 flex items-center justify-center z-50 p-4 overflow-y-auto touch-manipulation">
+    <div className="dt-create fixed inset-0 bg-gradient-to-br from-stone-900 via-stone-800 to-stone-900 flex items-center justify-center z-50 p-4 overflow-y-auto touch-manipulation">
       <div className="bg-paper-800 border-2 border-mystic-gold rounded-lg p-4 md:p-6 max-w-4xl w-full shadow-2xl my-auto max-h-[95vh] overflow-y-auto">
         {/* 标题 */}
         <div className="text-center mb-4 md:mb-6">
@@ -412,12 +332,14 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                 </p>
               </div>
               <div className="max-w-md mx-auto">
-                <label className="block text-stone-300 mb-2 font-semibold flex items-center gap-2 text-sm md:text-base">
+                <div className="block text-stone-300 mb-2 font-semibold flex items-center gap-2 text-sm md:text-base">
                   <User size={18} className="md:w-5 md:h-5" />
                   道号
-                </label>
+                  <button type="button" className="ml-auto text-sm text-mystic-gold" onClick={() => setPlayerName(generateRandomDaoName())}>随机道号</button>
+                </div>
                 <input
                   type="text"
+                  aria-label="道号"
                   value={playerName}
                   onChange={(e) => setPlayerName(e.target.value)}
                   onKeyDown={(e) => {
@@ -426,7 +348,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                   placeholder="请输入你的道号..."
                   className="w-full px-3 md:px-4 py-3 md:py-4 bg-stone-700 border border-stone-600 rounded text-stone-200 placeholder-stone-500 focus:outline-none focus:border-mystic-jade focus:ring-2 focus:ring-mystic-jade/50 text-base md:text-lg"
                   maxLength={20}
-                  autoFocus
+                  autoComplete="off"
                 />
                 <p className="text-xs text-stone-500 mt-3 text-center">
                   道号将伴随你在修仙世界的一生，请谨慎取名
@@ -452,6 +374,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                     </span>
                   </div>
                   {/* 生辰定命（四柱排盘，支持阳历/农历） */}
+                  <details className="mb-3"><summary className="cursor-pointer py-2 text-sm text-stone-300">按生辰排盘（可选）</summary>
                   <div className="mb-3 p-2.5 bg-stone-900/60 border border-stone-700/70 rounded">
                     <div className="flex items-center justify-between mb-2">
                       <div className="text-[11px] text-stone-500">以生辰定命 · 四柱排盘定灵根</div>
@@ -538,6 +461,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                     )}
                   </div>
 
+                  </details>
                   <div className="space-y-1.5 mb-3">
                     {(['metal', 'wood', 'water', 'fire', 'earth'] as const).map((root) => {
                       const value = spiritualRoots[root];
@@ -563,7 +487,7 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                     className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-mystic-jade/20 hover:bg-mystic-jade/30 border border-mystic-jade/50 hover:border-mystic-jade rounded text-stone-200 font-semibold transition-all active:scale-[0.98] touch-manipulation"
                   >
                     <Dices size={18} />
-                    改命 · 重掷道号与五行
+                    重掷五行
                   </button>
                   <details className="mt-2 group">
                     <summary className="text-[11px] text-stone-500 cursor-pointer hover:text-stone-400 text-center list-none">
@@ -593,11 +517,23 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
                   选择你的天赋
                 </h2>
                 <p className="text-stone-400 text-sm">
-                  消耗命运点来赋予角色独特的天赋能力
+                  可套用推荐组合，再按喜好调整天赋
                 </p>
               </div>
 
               {/* 命运点预算 */}
+              <div className="dt-presets">
+                {[
+                  { name: '稳健修行', note: '修炼 · 体魄', ids: ['prodigy','immortal-body','genius','iron-bone'] },
+                  { name: '剑道争锋', note: '攻击 · 身法', ids: ['war-god','sword-saint','sword-heart','swift-body'] },
+                  { name: '福缘寻宝', note: '气运 · 修炼', ids: ['heaven-child','lucky-star','blessed','smart'] },
+                ].map(({ name, note, ids }) => (
+                  <button type="button" key={name} aria-pressed={ids.every(id => selectedTalentIds.includes('talent-' + id))}
+                    onClick={() => setSelectedTalentIds(ids.map(id => 'talent-' + id))}>
+                    {name}<small>{note}</small>
+                  </button>
+                ))}
+              </div>
               <FatePointBudget used={totalCost} total={FATE_POINTS_TOTAL} />
 
               {/* 分类筛选 */}
@@ -743,10 +679,11 @@ const StartScreen: React.FC<Props> = ({ onStart }) => {
         />
 
         {/* 底部导航按钮 */}
-        <div className="mt-6 md:mt-8 space-y-3">
+        <div className="dt-create-actions space-y-3">
           {/* 步骤导航 */}
           <div className="flex items-center gap-3">
             {/* 上一步按钮（第一步和最后一步不显示） */}
+            {currentStep === 0 && <button type="button" className="px-4 text-stone-300" onClick={() => window.location.reload()}>返回</button>}
             {currentStep > 0 && (
               <button
                 onClick={handlePrev}

@@ -2,7 +2,7 @@
  * 灵宠系统相关常量
  */
 
-import { PetTemplate, PetSkill, ItemRarity } from '../types';
+import { type PetTemplate, type PetSkill, type ItemRarity } from '../types';
 
 export const PET_SKILLS: PetSkill[] = [
   {

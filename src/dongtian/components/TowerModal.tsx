@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { Modal } from './common';
 import {
   Shield,

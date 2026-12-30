@@ -2,7 +2,7 @@
  * 战斗系统相关常量
  */
 
-import { BattleSkill, BattlePotion, ItemType } from '../types';
+import { type BattleSkill, type BattlePotion, ItemType } from '../types';
 
 // 法宝战斗技能配置
 export const ARTIFACT_BATTLE_SKILLS: Record<string, BattleSkill[]> = {

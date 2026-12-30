@@ -4,8 +4,8 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { PlayerStats } from '../types';
-import { AutoAdventureConfig } from '../components/AutoAdventureConfigModal';
+import { type PlayerStats } from '../types';
+import { type AutoAdventureConfig } from '../components/AutoAdventureConfigModal';
 import { getPlayerTotalStats } from '../utils/statUtils';
 import { GAME_BALANCE } from '../constants/balance';
 

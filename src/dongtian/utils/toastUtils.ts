@@ -3,7 +3,7 @@
  * 用于显示提示弹窗，替代 alert 和轻提示
  */
 
-import { AlertType } from '../components/AlertModal';
+import { type AlertType } from '../components/AlertModal';
 
 // 全局 alert 状态管理
 interface AlertState {

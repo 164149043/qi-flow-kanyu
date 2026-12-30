@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { PlayerStats, TribulationState, LogEntry } from '../types';
+import { type PlayerStats, type TribulationState, type LogEntry } from '../types';
 import type { BattleReplay } from '../services/battleService';
 import { AlertTriangle } from 'lucide-react';
 import TribulationModal from './TribulationModal';

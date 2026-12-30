@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats, SecretRealm, RealmType, ItemRarity } from '../../types';
+import { type PlayerStats, type SecretRealm, RealmType, type ItemRarity } from '../../types';
 import { getPlayerTotalStats } from '../../utils/statUtils';
 import { SECRET_REALMS } from '../../constants/secretRealms';
 import { generateItem } from '../../utils/itemGenerator';

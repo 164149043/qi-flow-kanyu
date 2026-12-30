@@ -1,5 +1,5 @@
 import React from 'react';
-import { GameSettings } from '../../types';
+import { type GameSettings } from '../../types';
 
 interface UseSettingsHandlersProps {
   setSettings: React.Dispatch<React.SetStateAction<GameSettings>>;

@@ -1,5 +1,5 @@
 import { Filter, Heart, Layers, Package, Check, Info, Minus, Plus} from 'lucide-react';
-import { Item, ItemType, ItemRarity, PlayerStats } from '../types';
+import { type Item, ItemType, type ItemRarity, type PlayerStats } from '../types';
 import { getRarityTextColor, getRarityBorder } from '../utils/rarityUtils';
 import { normalizeTypeLabel } from '../utils/itemUtils';
 import { showInfo } from '../utils/toastUtils';

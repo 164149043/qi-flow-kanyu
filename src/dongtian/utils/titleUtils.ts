@@ -1,4 +1,4 @@
-import { TitleSetEffect } from '../types';
+import { type TitleSetEffect } from '../types';
 import { TITLES, TITLE_SET_EFFECTS } from '../constants/index';
 
 /**

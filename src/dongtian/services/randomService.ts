@@ -1,5 +1,5 @@
-import { SecretRealm, RealmType, Item, ItemType, EquipmentSlot } from '../types';
-import { REALM_ORDER, SectInfo, SectGrade, getPillDefinition } from '../constants/index';
+import { type SecretRealm, RealmType, type Item, ItemType, EquipmentSlot } from '../types';
+import { REALM_ORDER, type SectInfo, type SectGrade, getPillDefinition } from '../constants/index';
 import { getItemFromConstants } from '../utils/itemConstantsUtils';
 import { uid } from '../utils/gameUtils';
 

@@ -1,4 +1,4 @@
-import { AdventureResult, AdventureType, ItemRarity, RealmType, EquipmentSlot, ItemType } from '../types';
+import { type AdventureResult, type AdventureType, type ItemRarity, RealmType, EquipmentSlot, ItemType } from '../types';
 import {
   REALM_ORDER,
   PET_TEMPLATES,

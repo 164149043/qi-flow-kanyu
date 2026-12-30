@@ -1,5 +1,5 @@
 import React from 'react';
-import { TalentCategory } from '../../types';
+import { type TalentCategory } from '../../types';
 
 interface CategoryFilterProps {
   selected: TalentCategory | '全部';

@@ -1,4 +1,5 @@
-import { PlayerStats, CultivationArt } from '../types';
+import { calculateSpiritualRootExpBonus } from '../constants/spiritualRoots';
+import { type PlayerStats, type CultivationArt } from '../types';
 import { CULTIVATION_ARTS, TALENTS, TITLES, calculateSpiritualRootArtBonus, getActiveSynergies, calculateSynergyEffects } from '../constants/index';
 import { ALCHEMY_LEVEL_STAT_BONUS } from '../constants/items';
 import { SECT_RANK_STAT_BONUS } from '../constants/sects';
@@ -217,10 +218,8 @@ export function calculateTotalExpRate(player: PlayerStats): {
     sectBonus = player.sectTraining.expRateBonus;
   }
 
-  // 总加成 = (1 + 心法 * 灵根) * (1 + 天赋) * (1 + 称号) * (1 + 洞府) * (1 + 羁绊) * (1 + 宗门修炼室) - 1
-  // 注意：这里的计算逻辑应与 useMeditationHandlers.ts 保持一致
-  // 目前 useMeditationHandlers.ts 中的逻辑是连乘，且灵根仅作用于心法的 expRate
-  const totalMultiplier = (1 + artBonus * spiritualRootBonus) * (1 + talentBonus) * (1 + titleBonus) * (1 + grottoBonus) * (1 + synergyBonus) * (1 + sectBonus);
+  const rootRate = player.spiritualRoots ? calculateSpiritualRootExpBonus(player.spiritualRoots) : 1;
+  const totalMultiplier = rootRate * (1 + artBonus * spiritualRootBonus) * (1 + talentBonus) * (1 + titleBonus) * (1 + grottoBonus) * (1 + synergyBonus) * (1 + sectBonus);
 
   return {
     total: totalMultiplier - 1,

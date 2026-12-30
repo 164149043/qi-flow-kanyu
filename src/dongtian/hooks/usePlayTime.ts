@@ -1,28 +1,20 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 
 interface UsePlayTimeProps {
   gameStarted: boolean;
   player: PlayerStats | null;
   setPlayer: Dispatch<SetStateAction<PlayerStats | null>>;
-  saveGame: () => void;
 }
 
 export function usePlayTime({
   gameStarted,
   player,
   setPlayer,
-  saveGame,
 }: UsePlayTimeProps) {
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeSinceRef = useRef<number | null>(null);
-  const playerRef = useRef<PlayerStats | null>(player);
-
-  useEffect(() => {
-    playerRef.current = player;
-  }, [player]);
-
   useEffect(() => {
     if (!gameStarted || !player) {
       if (intervalRef.current) {
@@ -64,13 +56,7 @@ export function usePlayTime({
         activeSinceRef.current = null;
       }
     };
-    const handlePageHide = () => {
-      flushActiveTime(true);
-      activeSinceRef.current = null;
-      if (playerRef.current) saveGame();
-    };
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       if (intervalRef.current) {
@@ -78,14 +64,10 @@ export function usePlayTime({
         intervalRef.current = null;
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', handlePageHide);
 
       if (document.visibilityState === 'visible') flushActiveTime();
       activeSinceRef.current = null;
 
-      if (playerRef.current) {
-        saveGame();
-      }
     };
-  }, [gameStarted, player?.id, player?.name, saveGame, setPlayer]);
+  }, [gameStarted, player?.id, player?.name, setPlayer]);
 }

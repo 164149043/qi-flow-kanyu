@@ -1,4 +1,4 @@
-import { RealmType, AdventureType } from '../types';
+import { RealmType, type AdventureType } from '../types';
 import { REALM_ORDER } from '../constants/index';
 
 /**

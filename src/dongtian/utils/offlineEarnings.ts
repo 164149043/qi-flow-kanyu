@@ -3,16 +3,15 @@
  * 计算玩家离线期间的修行收益，在上线时结算展示
  */
 
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { REALM_ORDER } from '../constants/realms';
-import { uid } from './gameUtils';
+
 
 export interface OfflineEarnings {
   elapsedSeconds: number;
   elapsedText: string;
   meditationExp: number;
   spiritStoneIncome: number;
-  grottoHerbs: Array<{ name: string; quantity: number }>;
   lifespanSpent: number;
 }
 
@@ -56,38 +55,7 @@ export function calculateOfflineEarnings(
   const hourlyStoneRate = Math.floor(50 * Math.pow(1.5, realmIdx));
   const spiritStoneIncome = Math.floor(hourlyStoneRate * cappedHours);
 
-  // 洞府灵草收获
-  const grottoHerbs: Array<{ name: string; quantity: number }> = [];
-  if (player.grotto && player.grotto.level > 0 && player.grotto.plantedHerbs.length > 0) {
-    const now = Date.now();
-    const elapsedStart = now - elapsedMs;
-
-    player.grotto.plantedHerbs.forEach((herb) => {
-      // 检查在这段时间内可以收获多少次
-      const growTime = herb.harvestTime - herb.plantTime;
-      if (growTime <= 0) return;
-
-      let harvestTime = herb.harvestTime;
-      let harvests = 0;
-      while (harvestTime <= now && harvestTime > elapsedStart) {
-        harvests++;
-        harvestTime += growTime; // 智能再生长
-      }
-
-      if (harvests > 0 && player.grotto.autoHarvest) {
-        const existing = grottoHerbs.find((h) => h.name === herb.herbName);
-        if (existing) {
-          existing.quantity += herb.quantity * harvests;
-        } else {
-          grottoHerbs.push({
-            name: herb.herbName,
-            quantity: herb.quantity * harvests,
-          });
-        }
-      }
-    });
-  }
-
+  // 单季作物由 useAutoGrottoHarvest 挂载时统一采收，含图鉴和变异收益。
   // 寿命消耗：离线时间按秒折算为年
   const lifespanSpent = cappedHours / (365 * 24) * 365; // 简化计算：按实际时间流逝
 
@@ -96,7 +64,6 @@ export function calculateOfflineEarnings(
     elapsedText,
     meditationExp,
     spiritStoneIncome,
-    grottoHerbs,
     lifespanSpent,
   };
 }
@@ -117,28 +84,8 @@ export function applyOfflineEarnings(
   );
   updated.spiritStones = (updated.spiritStones || 0) + earnings.spiritStoneIncome;
 
-  // 添加洞府产物到背包
-  const newInventory = [...(updated.inventory || [])];
-  earnings.grottoHerbs.forEach((herb) => {
-    const existing = newInventory.find(
-      (item) => item.name === herb.name && (item as any).type === 'Herb'
-    );
-    if (existing) {
-      existing.quantity = (existing.quantity || 1) + herb.quantity;
-    } else {
-      newInventory.push({
-        id: `offline-herb-${uid()}`,
-        name: herb.name,
-        type: 'Herb' as any,
-        quantity: herb.quantity,
-        description: '离线期间收获的灵草',
-      } as any);
-    }
-  });
-  updated.inventory = newInventory;
-
   // 消耗寿命
-  updated.lifespan = Math.max(0, (updated.lifespan || 100) - earnings.lifespanSpent);
+  updated.lifespan = Math.max(0, (updated.lifespan ?? 100) - earnings.lifespanSpent);
 
   return updated;
 }
@@ -156,12 +103,8 @@ export function getOfflineEarningsLog(earnings: OfflineEarnings): string {
   if (earnings.spiritStoneIncome > 0) {
     parts.push(`自动吸纳 ${earnings.spiritStoneIncome} 灵石`);
   }
-  if (earnings.grottoHerbs.length > 0) {
-    const herbText = earnings.grottoHerbs
-      .map((h) => `${h.name}×${h.quantity}`)
-      .join('、');
-    parts.push(`洞府收获：${herbText}`);
-  }
+  if (earnings.elapsedSeconds > 86400) parts.push('收益按 24 小时结算');
+  if (earnings.lifespanSpent >= 0.01) parts.push(`消耗寿命 ${earnings.lifespanSpent.toFixed(2)} 年`);
 
   return parts.join(' · ');
 }

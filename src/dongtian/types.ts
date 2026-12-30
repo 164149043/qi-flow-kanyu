@@ -248,6 +248,7 @@ export interface TitleSetEffect {
 }
 
 export interface PlayerStats {
+  cliffQuest?: { route: 'wood' | 'fire'; startCount: number; claimed?: boolean };
   /** 可选唯一标识（如宗主传承、存档关联） */
   id?: string;
   name: string;
@@ -927,6 +928,8 @@ export interface GameSettings {
   soundVolume: number; // 0-100
   musicVolume: number; // 0-100
   autoSave: boolean;
+  paperJournal?: boolean;
+  manualBreakthrough?: boolean;
   animationSpeed: 'slow' | 'normal' | 'fast';
   language: 'zh' | 'en';
   difficulty: DifficultyMode; // 游戏难度模式

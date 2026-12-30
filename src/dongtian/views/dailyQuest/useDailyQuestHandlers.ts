@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats, DailyQuest, DailyQuestType, RealmType, ItemType } from '../../types';
+import { type PlayerStats, type DailyQuest, type DailyQuestType, RealmType, ItemType } from '../../types';
 import {
   PREDEFINED_DAILY_QUESTS,
   calculateDailyQuestReward,
@@ -85,9 +85,8 @@ export function useDailyQuestHandlers({
       const lastResetDate = prev.lastDailyQuestResetDate || '';
       if (lastResetDate === today) return prev;
       const isFirstGenerate = !lastResetDate;
-      addLog('正在生成日常任务...', 'special');
       const newQuests = generateDailyQuests();
-      addLog(`新的日常任务已刷新！今日共${newQuests.length}个任务。`, 'special');
+      addLog(`今日有 ${newQuests.length} 项日常可接。`, 'normal');
       return {
         ...prev,
         dailyQuests: newQuests,

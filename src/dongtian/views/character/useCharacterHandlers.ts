@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats } from '../../types';
+import { type PlayerStats } from '../../types';
 import { TITLES, TITLE_SET_EFFECTS } from '../../constants/index';
 import { calculateTitleEffects } from '../../utils/titleUtils';
 import {

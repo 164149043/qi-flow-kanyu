@@ -3,7 +3,7 @@
  * 包含洞府配置、可种植灵草、聚灵阵增强、药园奖励等
  */
 
-import { GrottoConfig, RealmType, ItemRarity } from '../types'
+import { type GrottoConfig, RealmType, type ItemRarity } from '../types'
 
 // 洞府配置
 export const GROTTO_CONFIGS: GrottoConfig[] = [

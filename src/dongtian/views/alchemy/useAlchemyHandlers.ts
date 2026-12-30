@@ -1,10 +1,10 @@
 import React from 'react';
 import {
-  PlayerStats,
-  Recipe,
+  type PlayerStats,
+  type Recipe,
   ItemType,
-  ItemRarity,
-  Item,
+  type ItemRarity,
+  type Item,
 } from '../../types';
 import { addItemToInventory } from '../../utils/inventoryUtils';
 import { multiplyEffects, adjustPillEffectByPurity } from '../../utils/itemUtils';

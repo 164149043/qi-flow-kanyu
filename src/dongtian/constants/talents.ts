@@ -2,7 +2,7 @@
  * 天赋称号系统相关常量
  */
 
-import { Talent, Title, TitleSetEffect, EncounterEvent, ExplorationLocation, Achievement, RealmType } from '../types';
+import { type Talent, type Title, type TitleSetEffect, type EncounterEvent, type ExplorationLocation, type Achievement, RealmType } from '../types';
 
 export const TALENTS: Talent[] = [
   // ========== 体质（12个）==========

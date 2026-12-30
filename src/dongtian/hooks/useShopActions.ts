@@ -4,7 +4,7 @@
  */
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats, Shop, ShopItem } from '../types';
+import { type PlayerStats, type Shop, type ShopItem } from '../types';
 
 interface UseShopActionsProps {
   player: PlayerStats | null;

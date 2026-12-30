@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Zap, Filter } from 'lucide-react';
-import { Item, ItemType, ItemRarity, EquipmentSlot } from '../types';
+import { type Item, ItemType, type ItemRarity, EquipmentSlot } from '../types';
 import { getRarityTextColor, getRarityBorder } from '../utils/rarityUtils';
 import { normalizeTypeLabel } from '../utils/itemUtils';
 import { showConfirm } from '../utils/toastUtils';

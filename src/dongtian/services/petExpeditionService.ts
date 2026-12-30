@@ -1,7 +1,7 @@
 /**
  * 灵兽远征业务服务
  */
-import { PlayerStats, PetExpedition } from '../types';
+import { type PlayerStats, type PetExpedition } from '../types';
 import {
   EXPEDITION_LOCATIONS,
   getUnlockedExpeditionSlots,

@@ -3,7 +3,7 @@
  * 包含所有商店定义和商店物品配置
  */
 
-import { ShopType, ItemType, EquipmentSlot, RealmType, Shop } from '../types';
+import { ShopType, ItemType, EquipmentSlot, RealmType, type Shop } from '../types';
 
 // --- 商店系统 ---
 

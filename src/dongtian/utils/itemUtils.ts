@@ -1,4 +1,4 @@
-import { Item, ItemType, ItemRarity, EquipmentSlot, RealmType } from '../types';
+import { type Item, ItemType, type ItemRarity, EquipmentSlot, RealmType } from '../types';
 import { RARITY_MULTIPLIERS, REALM_ORDER, REALM_DATA } from '../constants/index';
 import { getItemFromConstants } from './itemConstantsUtils';
 

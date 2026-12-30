@@ -2,7 +2,7 @@
  * 秘境系统相关常量
  */
 
-import { RealmType, SecretRealm, ItemType } from '../types';
+import { RealmType, type SecretRealm, ItemType } from '../types';
 
 export const SECRET_REALMS: SecretRealm[] = [
   {

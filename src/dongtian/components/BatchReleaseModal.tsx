@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Trash2, AlertTriangle, Filter } from 'lucide-react';
-import { PlayerStats, ItemRarity } from '../types';
+import { type PlayerStats, type ItemRarity } from '../types';
 import { getRarityTextColor } from '../utils/rarityUtils';
 import { Modal } from './common';
 

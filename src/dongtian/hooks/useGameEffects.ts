@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { LogEntry } from '../types';
+import { type LogEntry } from '../types';
 import { uid } from '../utils/gameUtils';
 
 export function useGameEffects() {

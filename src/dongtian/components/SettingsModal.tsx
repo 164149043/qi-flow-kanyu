@@ -1,3 +1,4 @@
+import { currentSnapshot, useGameStore } from '../store/gameStore';
 import React, { useRef, useState } from 'react';
 import {
   Volume2,
@@ -9,24 +10,17 @@ import {
   RotateCcw,
   Keyboard} from 'lucide-react';
 import { Modal } from './common';
-import { GameSettings } from '../types';
+import { type GameSettings } from '../types';
 import dayjs from 'dayjs';
-import { showError, showSuccess, showInfo, showConfirm } from '../utils/toastUtils';
-import { STORAGE_KEYS } from '../constants/storageKeys';
-import {
-  saveGameData,
-  loadGameData,
-  exportSave,
-  importSave,
-  ensurePlayerStatsCompatibility,
-} from '../utils/saveManagerUtils';
-import { useGameStore } from '../store/gameStore';
+import { showError, showSuccess, showConfirm } from '../utils/toastUtils';
+import { handleImportSave } from '../utils/importGame';
+import { exportSave } from '../utils/saveManagerUtils';
 import { useUIStore } from '../store/uiStore';
 
 /** 版本更新提示组件 */
 import ShortcutsModal from './ShortcutsModal';
-import { KeyboardShortcut } from '../hooks/useKeyboardShortcuts';
-import { KeyboardShortcutConfig } from '../types';
+import { type KeyboardShortcut } from '../hooks/useKeyboardShortcuts';
+import { type KeyboardShortcutConfig } from '../types';
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_DESCRIPTIONS,
@@ -79,79 +73,9 @@ const SettingsModal: React.FC<Props> = ({
 
   // Modal 组件内部处理 isOpen，这里不需要提前返回
 
-  const handleImportSave = async (
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    // 支持 .json 和 .txt 文件
-    const fileName = file.name.toLowerCase();
-    if (!fileName.endsWith('.json') && !fileName.endsWith('.txt')) {
-      showError('请选择 .json 或 .txt 格式的存档文件！');
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      // 使用 importSave 函数处理存档（支持 Base64 编码）
-      const saveData = importSave(text);
-
-      if (!saveData) {
-        showError('存档文件格式错误！请确保文件内容是有效的JSON格式。');
-        return;
-      }
-
-      // 显示存档信息预览
-      const playerName = saveData.player.name || '未知';
-      const realm = saveData.player.realm || '未知';
-      const timestamp = saveData.timestamp
-        ? new Date(saveData.timestamp).toLocaleString('zh-CN')
-        : '未知';
-
-      // 确认导入
-      showConfirm(
-        `确定要导入此存档吗？\n\n玩家名称: ${playerName}\n境界: ${realm}\n保存时间: ${timestamp}\n\n当前存档将被替换，页面将自动刷新。`,
-        '确认导入',
-        () => {
-          try {
-            const success = saveGameData(
-              ensurePlayerStatsCompatibility(saveData.player),
-              saveData.logs
-            );
-
-            if (!success) {
-              showError('保存存档失败，请重试！');
-              return;
-            }
-
-            // 直接刷新页面，不需要再次确认
-            // 延迟一小段时间让用户看到操作完成
-            setTimeout(() => {
-              window.location.reload();
-            }, 100);
-          } catch (error) {
-            console.error('保存存档失败:', error);
-            showError('保存存档失败，请重试！');
-          }
-        }
-      );
-    } catch (error) {
-      console.error('导入存档失败:', error);
-      showError(
-        `导入存档失败！错误信息: ${error instanceof Error ? error.message : '未知错误'}，请检查文件格式是否正确。`
-      );
-    }
-
-    // 清空文件输入，以便可以重复选择同一文件
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
   const handleExportSave = () => {
     try {
-      const saveData = loadGameData();
+      const saveData = currentSnapshot();
 
       if (!saveData) {
         showError('没有找到存档数据！请先开始游戏。');
@@ -294,6 +218,16 @@ const SettingsModal: React.FC<Props> = ({
                   className="w-5 h-5"
                 />
               </label>
+              <label className="flex items-center justify-between">
+                <span>宣纸手记</span>
+                <input className="w-5 h-5" type="checkbox" checked={!!settings.paperJournal}
+                  onChange={e => onUpdateSettings({ paperJournal: e.target.checked })}/>
+              </label>
+              <label className="flex items-center justify-between">
+                <span>小境界满修为后手动突破</span>
+                <input className="w-5 h-5" type="checkbox" checked={!!settings.manualBreakthrough}
+                  onChange={e => onUpdateSettings({ manualBreakthrough: e.target.checked })}/>
+              </label>
               <div>
                 <label className="block text-sm text-stone-400 mb-2">
                   动画速度
@@ -354,6 +288,12 @@ const SettingsModal: React.FC<Props> = ({
             <div className="flex items-center gap-2 mb-3">
               <Save size={20} className="text-stone-400" />
               <h3 className="font-bold">存档管理</h3>
+              <button className="ml-auto rounded border border-stone-600 px-3 py-2 text-mystic-gold"
+                onClick={() => {
+                  useGameStore.getState().saveGame();
+                  if (useGameStore.getState().saveFailed) showError('保存失败，请检查浏览器存储空间。');
+                  else showSuccess('已保存至本机。');
+                }}>立即保存</button>
             </div>
             <div className="space-y-3">
               <div>
@@ -402,7 +342,7 @@ const SettingsModal: React.FC<Props> = ({
                   </label>
                   <button
                     onClick={() => {
-                      showInfo('重新开始游戏将清除当前所有进度，包括：\n- 角色数据\n- 装备和物品\n- 境界和修为\n- 所有成就\n\n此操作无法撤销！', '转世重修', () => {
+                      showConfirm('重新开始游戏将清除当前所有进度，包括：\n- 角色数据\n- 装备和物品\n- 境界和修为\n- 所有成就\n\n此操作无法撤销！', '转世重修', () => {
                         onRestartGame();
                         onClose();
                       });

@@ -7,9 +7,9 @@ import React, {
 } from 'react';
 import Modal from './common/Modal';
 import {
-  Item,
+  type Item,
   ItemType,
-  ItemRarity,
+  type ItemRarity,
   EquipmentSlot,
   RealmType,
 } from '../types';

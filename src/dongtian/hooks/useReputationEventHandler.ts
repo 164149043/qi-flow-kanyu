@@ -4,7 +4,7 @@
  */
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats, AdventureResult } from '../types';
+import { type PlayerStats, type AdventureResult } from '../types';
 import { getPlayerTotalStats } from '../utils/statUtils';
 import { scaleReputationEventChoice } from '../utils/realmEventRewardScale';
 

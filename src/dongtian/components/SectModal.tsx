@@ -1,15 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import Modal from './common/Modal';
-import { PlayerStats, SectRank, RealmType, Item, AdventureResult } from '../types';
+import { type PlayerStats, SectRank, RealmType, type Item, type AdventureResult } from '../types';
 import { SECTS, SECT_RANK_REQUIREMENTS, REALM_ORDER, SECT_RANK_DATA, SECT_RANK_STAT_BONUS, SECT_TASK_REFRESH_COST, SECT_TRAINING_ROOM, SECT_LEADER_SALARY, SECT_RANK_SALARY } from '../constants/index';
 import { useGameStore } from '../store/gameStore';
 import { getLocalDateString } from '../utils/dateUtils';
 import { showConfirm, showError, showSuccess } from '../utils/toastUtils';
-import { generateRandomSects, generateRandomSectTasks, generateSectShopItems, RandomSectTask } from '../services/randomService';
+import { generateRandomSects, generateRandomSectTasks, generateSectShopItems, type RandomSectTask } from '../services/randomService';
 import {   ShoppingBag, Shield, Scroll, ArrowUp, RefreshCw, BookOpen, Sparkles, Crown, Flame, Star, Zap, Lightbulb} from 'lucide-react';
 import SectTaskModal from './SectTaskModal';
 import { CULTIVATION_ARTS } from '../constants/cultivation';
-import { CultivationArt } from '../types';
+import { type CultivationArt } from '../types';
 
 interface Props {
   isOpen: boolean;

@@ -1,11 +1,11 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import {
   generateDungeon,
   resolveDungeonEvent,
-  DungeonState,
-  DungeonEvent,
-  DungeonFloor,
+  type DungeonState,
+  type DungeonEvent,
+  type DungeonFloor,
 } from '../constants/dungeon';
 import { Modal } from './common';
 import { Skull, LogOut, ChevronRight, Map, Swords, Gem, Heart, HelpCircle, Store, Trophy, Sparkles, Package, ShieldAlert } from 'lucide-react';

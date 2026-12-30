@@ -14,11 +14,10 @@ import {
   Home,
   Lock,
   Store} from 'lucide-react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { ACHIEVEMENTS } from '../constants';
 import { isFeatureUnlocked, FeatureId, getFeatureRequirementText } from '../constants/featureUnlock';
-import { REALM_ORDER } from '../constants/index';
 import { useGameStore } from '../store/gameStore';
 import { showSuccess, showError } from '../utils/toastUtils';
 import { isDebugFeatureAvailable } from '../utils/debugMode';
@@ -74,9 +73,7 @@ function GameHeader({
   isDebugModeEnabled = false,
 }: GameHeaderProps) {
   const [clickCount, setClickCount] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const appVersion = import.meta.env.VITE_APP_VERSION || '-';
+  const clickTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canUseDebugFeature = isDebugFeatureAvailable();
 
   const globalAchievementIds = useMemo(
@@ -216,33 +213,16 @@ function GameHeader({
         >
           洞天修仙纪
         </h1>
-        <div className="flex items-center gap-2">
-          <span
-            className="text-xs md:text-sm text-stone-400 font-mono px-2 py-1 bg-stone-800 rounded border border-stone-700"
-            title="当前版本"
-          >
-            v{appVersion}
-          </span>
-          {/* 当前目标提示 */}
-          {(() => {
-            const idx = REALM_ORDER.indexOf(player.realm);
-            if (idx < REALM_ORDER.length - 1) {
-              const next = REALM_ORDER[idx + 1];
-              return <span className="hidden md:inline text-[10px] text-stone-600 bg-stone-800/50 px-2 py-1 rounded">下一境界：{next}</span>;
-            }
-            return null;
-          })()}
-        </div>
       </div>
       {/* Mobile Menu Button */}
       <button
-        onClick={onOpenMenu}
+        aria-label="功能菜单" onClick={onOpenMenu}
         className="md:hidden flex items-center justify-center w-12 h-12 bg-ink-800 active:bg-stone-700 rounded border border-stone-600 touch-manipulation"
       >
         <Menu size={24} className="text-stone-200" />
       </button>
       {/* Desktop Buttons */}
-      <div className="hidden md:flex gap-2 flex-wrap">
+      <div className="dt-nav hidden md:flex gap-2 flex-wrap">
         <LockedFeatureBtn
           locked={!isFeatureUnlocked(FeatureId.CULTIVATION_ARTS, player.realm)}
           requirement={getFeatureRequirementText(FeatureId.CULTIVATION_ARTS)}
@@ -260,7 +240,6 @@ function GameHeader({
         </button>
         <button
           onClick={() => {
-            useUIStore.getState().setMarketItems([]);
             useUIStore.getState().setModal('isTradeMarketOpen', true);
             window.dispatchEvent(new CustomEvent('open-trade-market'));
           }}
@@ -287,7 +266,7 @@ function GameHeader({
           {!isFeatureUnlocked(FeatureId.ACHIEVEMENT, player.realm) ? null : (
             <>
               {ACHIEVEMENTS.length > 0 && (
-                <span className="text-xs text-stone-500 ml-0.5">
+                <span className="hidden 2xl:inline text-xs text-stone-500 ml-0.5">
                   {globalAchievementIds.length}/{ACHIEVEMENTS.length}
                 </span>
               )}

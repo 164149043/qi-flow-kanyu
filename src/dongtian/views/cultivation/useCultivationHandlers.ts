@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats, CultivationArt, RealmType } from '../../types';
+import { type PlayerStats, type CultivationArt, RealmType } from '../../types';
 import { SECTS, REALM_ORDER, calculateSpiritualRootArtBonus } from '../../constants/index';
 import { showError, showWarning } from '../../utils/toastUtils';
 import { useGameStore } from '../../store';

@@ -2,7 +2,7 @@
  * 天赋系统工具函数
  */
 
-import { Talent, TalentCategory, FATE_POINTS_TOTAL } from '../types';
+import { type Talent, type TalentCategory, FATE_POINTS_TOTAL } from '../types';
 import { TALENTS } from '../constants/index';
 
 /** 按ID查找天赋 */

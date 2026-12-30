@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { PlayerStats, RealmType, SecretRealm } from '../types';
+import { type PlayerStats, RealmType, type SecretRealm } from '../types';
 import { REALM_ORDER, SECRET_REALMS } from '../constants/index';
 import { generateRandomRealms } from '../services/randomService';
 import { Mountain, Gem, Ticket, RefreshCw, Map, Flame, Zap, Compass, Crown } from 'lucide-react';

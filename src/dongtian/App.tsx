@@ -5,9 +5,9 @@ import React, {
   useCallback,
 } from 'react';
 import {
-  TribulationState,
-  GameSettings,
-  PlayerStats,
+  type TribulationState,
+  type GameSettings,
+  type PlayerStats,
 } from './types';
 import WelcomeScreen from './components/WelcomeScreen';
 import StartScreen from './components/StartScreen';
@@ -25,7 +25,9 @@ import { useDeathDetection } from './hooks/useDeathDetection';
 import { useAutoFeatures } from './hooks/useAutoFeatures';
 import { usePassiveRegeneration } from './hooks/usePassiveRegeneration';
 import { useAutoGrottoHarvest } from './hooks/useAutoGrottoHarvest';
-import { STORAGE_KEYS } from './constants/storageKeys';
+import AlertModal from './components/AlertModal';
+import { loadGameData } from './utils/saveManagerUtils';
+import { showConfirm } from './utils/toastUtils';
 import { AUTO_ADVENTURE_CONSTANTS } from './constants/appConstants';
 import { useItemActionLog } from './hooks/useItemActionLog';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -46,7 +48,6 @@ import {
 } from './hooks/useAppUIState';
 import {
   useNewGameDetection,
-  useCultivationIntro,
   useBattleResume,
   useRealmChangeDetection,
   useAchievementCheck,
@@ -65,7 +66,6 @@ function App() {
   const setPlayer = useGameStore((state) => state.setPlayer);
   const settings = useSettings();
   const setLogs = useGameStore((state) => state.setLogs);
-  const saveGame = useGameStore((state) => state.saveGame);
   const loadGame = useGameStore((state) => state.loadGame);
   const startNewGame = useGameStore((state) => state.startNewGame);
 
@@ -160,7 +160,6 @@ function App() {
     gameStarted,
     player,
     setPlayer,
-    saveGame,
   });
 
   const grottoHarvestHintRef = useRef('');
@@ -169,7 +168,7 @@ function App() {
     if (grottoHarvestHintRef.current === player.name) return;
     grottoHarvestHintRef.current = player.name;
     const mature = (player.grotto.plantedHerbs || []).filter((h) => Date.now() >= h.harvestTime).length;
-    if (mature > 0) {
+    if (mature > 0 && !player.grotto.autoHarvest) {
       useGameStore.getState().addLog(`洞府有 ${mature} 株灵草可收获。`, 'gain');
     }
   }, [gameStarted, player?.name, player?.grotto]);
@@ -178,12 +177,6 @@ function App() {
 
   // ========== 生命周期 hooks ==========
   useDebugModeInit({ setIsDebugModeEnabled });
-
-  useCultivationIntro({
-    gameStarted,
-    player,
-    setShowCultivationIntro,
-  });
 
   useNewGameDetection({
     gameStarted,
@@ -422,10 +415,10 @@ function App() {
 
   // ========== 游戏启动时自动加载存档 ==========
   useEffect(() => {
-    if (hasSave && !player) {
+    if (!showWelcome && hasSave && !player) {
       loadGame();
     }
-  }, [hasSave, player, loadGame]);
+  }, [showWelcome, hasSave, player, loadGame]);
 
   // ========== 开始新游戏 ==========
   const handleStartGame = useCallback((
@@ -434,18 +427,21 @@ function App() {
     difficulty: GameSettings['difficulty'],
     spiritualRoots?: PlayerStats['spiritualRoots']
   ) => {
-    startNewGame(playerName, talentIds, difficulty, spiritualRoots);
+    const start = () => startNewGame(playerName, talentIds, difficulty, spiritualRoots);
+    const old = loadGameData();
+    if (!old) return start();
+    showConfirm(`新角色将替换「${old.player.name}」· ${old.player.realm} ${old.player.realmLevel} 层（${new Date(old.timestamp).toLocaleString()}）。确定继续？`, '替换原存档', start);
   }, [startNewGame]);
 
   // ========== 渲染逻辑 ==========
 
+  const prompt = alertState && <AlertModal {...alertState} onClose={closeAlert} />;
   // 显示欢迎界面
   if (showWelcome) {
     return (
-      <WelcomeScreen
+      <><WelcomeScreen
         hasSave={hasSave}
         onStart={() => {
-          localStorage.removeItem(STORAGE_KEYS.SAVE);
           setHasSave(false);
           setGameStarted(false);
           setPlayer(null);
@@ -453,9 +449,10 @@ function App() {
           setShowWelcome(false);
         }}
         onContinue={() => {
+          setGameStarted(true);
           setShowWelcome(false);
         }}
-      />
+      />{prompt}</>
     );
   }
 
@@ -466,7 +463,7 @@ function App() {
 
   // 开始界面
   if (!hasSave && (!gameStarted || !player)) {
-    return <StartScreen onStart={handleStartGame} />;
+    return <><StartScreen onStart={handleStartGame} />{prompt}</>;
   }
 
   if (!player) {

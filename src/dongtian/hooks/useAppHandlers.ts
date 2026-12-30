@@ -1,3 +1,4 @@
+import { useGameStore } from '../store/gameStore';
 /**
  * App Handlers Hook
  * 统一管理所有 handlers 的初始化和包装逻辑
@@ -13,13 +14,13 @@ import { useCallback, useMemo, useRef, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Dispatch, SetStateAction } from 'react';
 import {
-  Item,
+  type Item,
   ShopType,
-  PlayerStats,
-  SecretRealm,
-  Recipe,
+  type PlayerStats,
+  type SecretRealm,
+  type Recipe,
 } from '../types';
-import { BattleReplay } from '../services/battleService';
+import { type BattleReplay } from '../services/battleService';
 import { withQuestProgress } from '../utils/questProgressDecorator';
 import { logger } from '../utils/logger';
 import { useBattleResultHandler } from './useBattleResultHandler';
@@ -217,7 +218,8 @@ export function useAppHandlers(props: UseAppHandlersProps) {
   const alchemyHandlers = useAlchemyHandlers({ triggerVisual });
   const characterHandlers = useCharacterHandlers({ setItemActionLog });
   const shopHandlers = useShopHandlers();
-  const settingsHandlers = useSettingsHandlers({ setSettings: () => {} });
+  const setSettings = useGameStore(state => state.setSettings);
+  const settingsHandlers = useSettingsHandlers({ setSettings });
   const petHandlers = usePetHandlers({ setItemActionLog });
   const lotteryHandlers = useLotteryHandlers();
 

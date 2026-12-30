@@ -8,7 +8,7 @@ import {
   ArrowUpDown,
   Download,
 } from 'lucide-react';
-import { PlayerStats, DailyQuest, ItemRarity } from '../types';
+import { type PlayerStats, type DailyQuest, type ItemRarity } from '../types';
 import { getRarityTextColor } from '../utils/rarityUtils';
 import { Modal } from './common';
 

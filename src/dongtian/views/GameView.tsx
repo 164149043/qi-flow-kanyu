@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { PlayerStats, LogEntry } from '../types';
+import { type PlayerStats, type LogEntry } from '../types';
 import StatsPanel from '../components/StatsPanel';
 import LogPanel from '../components/LogPanel';
 import CombatVisuals from '../components/CombatVisuals';
@@ -11,7 +11,8 @@ import {
   LotteryRewardsToast,
   ItemActionToast,
 } from './NotificationToast';
-import { STORAGE_KEYS } from '../constants/storageKeys';
+import { useGameStore } from '../store/gameStore';
+import { CultivationGoal } from '../components/CultivationGoal';
 import { getUnviewedGlobalAchievementIds } from '../utils/achievementUtils';
 
 /**
@@ -128,25 +129,10 @@ function GameView({
     [player.lotteryTickets]
   );
 
-  const [showActionBarGuide, setShowActionBarGuide] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return !localStorage.getItem(STORAGE_KEYS.ACTION_BAR_GUIDE_SHOWN);
-    } catch {
-      return false;
-    }
-  });
-  const closeActionBarGuide = () => {
-    setShowActionBarGuide(false);
-    try {
-      localStorage.setItem(STORAGE_KEYS.ACTION_BAR_GUIDE_SHOWN, 'true');
-    } catch {
-      // ignore storage error
-    }
-  };
+  const saveFailed = useGameStore(state => state.saveFailed);
 
   return (
-    <div className="flex flex-col md:flex-row h-screen bg-stone-900 text-stone-200 overflow-hidden relative">
+    <div className="dt-game flex flex-col md:flex-row h-screen bg-stone-900 text-stone-200 overflow-hidden relative">
       {/* Visual Effects Layer */}
       <CombatVisuals effects={visualEffects} />
 
@@ -154,7 +140,7 @@ function GameView({
         <StatsPanel player={player} />
       </div>
 
-      <main className="flex-1 flex flex-col h-full relative min-w-0 pt-[72px] md:pt-0">
+      <main className="flex-1 flex flex-col h-full relative min-w-0 ">
         <GameHeader
           player={player}
           onOpenMenu={handlers.onOpenMenu}
@@ -171,10 +157,12 @@ function GameView({
           isDebugModeEnabled={isDebugModeEnabled}
         />
 
+        {saveFailed && <button className="bg-red-950 text-red-100 p-2" onClick={() => useGameStore.getState().saveGame()}>保存失败，请检查空间 · 重试</button>}
+        <CultivationGoal player={player} onStats={handlers.onOpenStats} onBag={handlers.onOpenInventory} />
         <LogPanel
           logs={logs}
           playerName={player.name}
-          className="pb-[28rem] md:pb-0"
+          className="dt-journal"
           onClearLogs={() => setLogs([])}
         />
 
@@ -194,46 +182,6 @@ function GameView({
           realm={player.realm}
         />
       </main>
-
-      {/* 首次进入主界面：打坐/历练引导（仅一次） */}
-      {showActionBarGuide && (
-        <div
-          className="fixed inset-0 z-[60] flex items-end justify-center p-4 pb-24 md:pb-8"
-          onClick={closeActionBarGuide}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => e.key === 'Enter' && closeActionBarGuide()}
-          aria-label="关闭引导"
-        >
-          <div className="absolute inset-0 bg-black/50" />
-          <div
-            className="relative bg-paper-800 border border-stone-600 rounded-lg shadow-xl max-w-sm w-full p-4 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-stone-200 font-serif text-sm md:text-base mb-4">
-              先打坐积累修为，再历练获取机缘
-            </p>
-            <button
-              type="button"
-              onClick={closeActionBarGuide}
-              className="px-4 py-2 bg-mystic-jade/80 hover:bg-mystic-jade text-stone-900 rounded font-medium text-sm"
-            >
-              知道了
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 自动历练提示 */}
-      {handlers.autoAdventure && (
-        <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-[9999] pointer-events-none md:top-20">
-          <div className="bg-stone-800/90 backdrop-blur-sm border border-stone-600/50 rounded-lg px-4 py-2 md:px-6 md:py-3 shadow-lg">
-            <p className="text-stone-300 text-sm md:text-lg md:text-xl font-serif">
-              自动历练中 <span className="text-stone-500 text-xs md:text-sm">按下空格取消...</span>
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Notifications */}
       {purchaseSuccess && (
@@ -261,6 +209,8 @@ function GameView({
       <MobileSidebar
         isOpen={isMobileSidebarOpen}
         onClose={() => modals.setIsMobileSidebarOpen(false)}
+        onOpenDailyQuest={handlers.onOpenDailyQuest}
+        onOpenGrotto={handlers.onOpenGrotto}
         onOpenStats={handlers.onOpenStats}
         onOpenCultivation={handlers.onOpenCultivation}
         onOpenInventory={handlers.onOpenInventory}

@@ -22,7 +22,7 @@ import {
   LockOpen,
 } from 'lucide-react';
 import { Modal } from './common';
-import { PlayerStats, ItemRarity } from '../types';
+import { type PlayerStats, type ItemRarity } from '../types';
 import {
   GROTTO_CONFIGS,
   PLANTABLE_HERBS,
@@ -47,7 +47,7 @@ import {
 import {
   getReforgeCost,
   REFORGE_AFFIX_DEFINITIONS,
-  ReforgeAffixType,
+  type ReforgeAffixType,
 } from '../constants/reforge';
 import {
   EXPEDITION_LOCATIONS,

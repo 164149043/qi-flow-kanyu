@@ -3,7 +3,7 @@
  * 包含天地之魄BOSS、合道期挑战配置等
  */
 
-import { HeavenEarthSoulBoss, RealmType } from '../types';
+import { type HeavenEarthSoulBoss, RealmType } from '../types';
 
 // ==================== 合道期挑战系统 ====================
 

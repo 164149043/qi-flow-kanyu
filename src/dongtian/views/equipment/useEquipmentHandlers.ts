@@ -1,10 +1,10 @@
 import React from 'react';
 import {
-  PlayerStats,
-  Item,
+  type PlayerStats,
+  type Item,
   ItemType,
   EquipmentSlot,
-  ItemRarity,
+  type ItemRarity,
   RealmType,
 } from '../../types';
 import { getItemStats } from '../../utils/itemUtils';

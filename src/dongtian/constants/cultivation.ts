@@ -2,7 +2,7 @@
  * 功法系统相关常量
  */
 
-import { RealmType, CultivationArt, BattleSkill } from '../types';
+import { RealmType, type CultivationArt, type BattleSkill } from '../types';
 
 /** 历练领悟功法概率（名义 = 实际，Math.random 直接对比） */
 export const ADVENTURE_ART_CHANCE = {

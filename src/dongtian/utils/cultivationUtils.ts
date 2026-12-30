@@ -1,4 +1,4 @@
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { FOUNDATION_TREASURES, HEAVEN_EARTH_ESSENCES, HEAVEN_EARTH_MARROWS, LONGEVITY_RULES, GOLDEN_CORE_METHOD_CONFIG, CULTIVATION_ARTS } from '../constants/index';
 
 /**

@@ -3,7 +3,7 @@
  * 共有 100 层，每一层有对应的守关者、境界、战斗属性和丰厚首通奖励
  */
 
-import { RealmType, Item, ItemType, ItemRarity, EquipmentSlot } from '../types';
+import { RealmType, type Item, ItemType, type ItemRarity, EquipmentSlot } from '../types';
 
 export interface TowerFloorConfig {
   floor: number;

@@ -4,7 +4,7 @@
  */
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { Item, PlayerStats } from '../types';
+import { type Item, type PlayerStats } from '../types';
 import { compareItemEffects } from '../utils/objectUtils';
 
 interface UseInventoryActionsProps {

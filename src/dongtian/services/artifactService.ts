@@ -1,4 +1,4 @@
-import { Item, ItemRarity, ItemType, EquipmentSlot } from '../types';
+import { type Item, type ItemRarity, ItemType, EquipmentSlot } from '../types';
 import { RARITY_MULTIPLIERS } from '../constants/items';
 
 /**

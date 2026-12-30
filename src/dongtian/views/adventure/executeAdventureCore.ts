@@ -1,13 +1,13 @@
 import React from 'react';
 import {
-  PlayerStats,
-  AdventureResult,
-  AdventureType,
-  Item,
+  type PlayerStats,
+  type AdventureResult,
+  type AdventureType,
+  type Item,
   ItemType,
-  ItemRarity,
+  type ItemRarity,
   EquipmentSlot,
-  Pet,
+  type Pet,
 } from '../../types';
 import {
   REALM_ORDER,
@@ -19,7 +19,7 @@ import {
   GAME_BALANCE,
 } from '../../constants/index';
 import { SectRank } from '../../types';
-import { BattleReplay } from '../../services/battleService';
+import { type BattleReplay } from '../../services/battleService';
 import { uid } from '../../utils/gameUtils';
 import {
   initializeEventTemplateLibrary,
@@ -457,7 +457,7 @@ export async function executeAdventureCore({
     addLog('你在历练途中没有遇到什么特别的事情。', 'normal');
   }
 
-  if (!autoAdventure && import.meta.env.DEV && (result.expChange || result.spiritStonesChange || result.hpChange)) {
+  if (!autoAdventure && (result.expChange || result.spiritStonesChange || result.hpChange)) {
     const changes: string[] = [];
     if (result.expChange) changes.push(`修为 ${result.expChange > 0 ? '+' : ''}${result.expChange}`);
     if (result.spiritStonesChange) changes.push(`灵石 ${result.spiritStonesChange > 0 ? '+' : ''}${result.spiritStonesChange}`);

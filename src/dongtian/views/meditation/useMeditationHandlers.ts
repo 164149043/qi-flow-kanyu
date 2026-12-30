@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { PlayerStats } from '../../types';
+import { type PlayerStats } from '../../types';
 import {
   ACHIEVEMENTS,
   GAME_BALANCE,

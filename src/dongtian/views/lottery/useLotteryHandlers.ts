@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { PlayerStats, Pet, ItemType, LotteryPrize } from '../../types';
+import { type PlayerStats, type Pet, ItemType, type LotteryPrize } from '../../types';
 import { LOTTERY_PRIZES, PET_TEMPLATES, CULTIVATION_ARTS, LOTTERY_RARE_PITY_INTERVAL, LOTTERY_SOFT_PITY_LEGEND_INTERVAL } from '../../constants/index';
 import { uid } from '../../utils/gameUtils';
 import { addItemToInventory } from '../../utils/inventoryUtils';

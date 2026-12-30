@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { CULTIVATION_ARTS } from '../constants/index';
 import { getRarityTextColor } from '../utils/rarityUtils';
 import { Shield, Zap, Coins, BookOpen, Sword, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
@@ -61,7 +61,7 @@ const StatsPanel: React.FC<Props> = ({ player }) => {
   // 使用统一的工具函数获取稀有度颜色
 
   return (
-    <div className="bg-paper-800 border-r-2 border-b-2 md:border-b-0 border-stone-700 p-3 md:p-6 flex flex-col gap-3 md:gap-6 w-full md:w-80 shrink-0 h-auto md:h-full overflow-y-auto">
+    <div className="dt-stats bg-paper-800 border-r-2 border-b-2 md:border-b-0 border-stone-700 p-3 md:p-6 flex flex-col gap-3 md:gap-6 w-full md:w-80 shrink-0 h-auto md:h-full overflow-y-auto">
       {/* Mobile Collapse Button */}
       <button
         onClick={() => setIsCollapsed(!isCollapsed)}
@@ -110,7 +110,7 @@ const StatsPanel: React.FC<Props> = ({ player }) => {
         <div className="space-y-2 md:space-y-4">
           <div>
             <div className="flex justify-between text-xs text-stone-400 mb-1">
-              <span>气血 (HP)</span>
+              <span>气血</span>
               <span>
                 {formatNumber(player.hp)} / {formatNumber(totalStats.maxHp)}
               </span>
@@ -125,7 +125,7 @@ const StatsPanel: React.FC<Props> = ({ player }) => {
 
           <div>
             <div className="flex justify-between text-xs text-stone-400 mb-1">
-              <span>修为 (Exp)</span>
+              <span>修为</span>
               <span>
                 {formatNumber(Math.floor(player.exp))} / {formatNumber(player.maxExp)}
               </span>
@@ -146,7 +146,7 @@ const StatsPanel: React.FC<Props> = ({ player }) => {
 
           <div>
             <div className="flex justify-between text-xs text-stone-400 mb-1">
-              <span>修为泵</span>
+              <span>积蓄修为</span>
               <span>
                 {formatNumber(Math.floor(storedExp))} / {formatNumber(storedExpCap)}
               </span>

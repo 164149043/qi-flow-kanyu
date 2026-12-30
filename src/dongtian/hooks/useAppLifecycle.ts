@@ -10,7 +10,7 @@
  */
 import React, { useEffect, useRef, useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats, RealmType, TribulationResult, TribulationState } from '../types';
+import { type PlayerStats, RealmType, type TribulationResult, type TribulationState } from '../types';
 import { THRESHOLD_CONSTANTS, DELAY_CONSTANTS } from '../constants/appConstants';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { isDebugFeatureAvailable } from '../utils/debugMode';

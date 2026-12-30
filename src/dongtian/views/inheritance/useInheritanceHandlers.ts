@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats } from '../../types';
+import { type PlayerStats } from '../../types';
 import { showConfirm, showError } from '../../utils/toastUtils';
 
 interface UseInheritanceHandlersProps {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats, ItemRarity, Item } from '../../types';
+import { type PlayerStats, type ItemRarity, type Item } from '../../types';
 import {
   INITIAL_ITEMS,
   PET_EVOLUTION_MATERIALS_ITEMS,

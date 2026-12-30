@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Gift, Sparkles, Lightbulb } from 'lucide-react';
-import { PlayerStats, LotteryPrize, ItemRarity } from '../types';
+import { type PlayerStats, type LotteryPrize, type ItemRarity } from '../types';
 import { LOTTERY_PRIZES, getLotteryPityProgress } from '../constants/index';
 import { showError } from '../utils/toastUtils';
 import { getRarityColor, getRarityBorder } from '../utils/rarityUtils';

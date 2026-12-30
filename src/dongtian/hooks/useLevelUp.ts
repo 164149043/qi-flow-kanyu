@@ -1,9 +1,10 @@
+import { useGameStore } from '../store/gameStore';
 import { useEffect, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats, TribulationState, RealmType } from '../types';
+import { type PlayerStats, type TribulationState, RealmType } from '../types';
 import { REALM_ORDER, TRIBULATION_CONFIG } from '../constants/index';
 import { checkBreakthroughConditions, storeOverflowExp } from '../utils/cultivationUtils';
-import { shouldTriggerTribulation, createTribulationState } from '../utils/tribulationUtils';
+import { shouldTriggerTribulation, createTribulationState, getTribulationDescription } from '../utils/tribulationUtils';
 import { showConfirm } from '../utils/toastUtils';
 import { useUIStore } from '../store/uiStore';
 
@@ -29,6 +30,8 @@ export function useLevelUp({
   addLog,
   autoAdventure = false,
 }: UseLevelUpParams) {
+  const manual = useGameStore(s => s.settings.manualBreakthrough);
+  const requested = useUIStore(s => s.requestBreakthrough);
   const isTribulationTriggeredRef = useRef(false);
   const lastBlockedLogKeyRef = useRef('');
 
@@ -45,7 +48,9 @@ export function useLevelUp({
 
   useEffect(() => {
 
+    if (requested) useUIStore.setState({ requestBreakthrough: false });
     if (player && player.exp >= player.maxExp) {
+      if (tribulationState?.isOpen) return;
       // 检查是否达到绝对巅峰
       const realms = REALM_ORDER;
       const isMaxRealm = player.realm === realms[realms.length - 1];
@@ -54,6 +59,16 @@ export function useLevelUp({
           setPlayerRef.current((prev) => (prev ? storeOverflowExp(prev) : null));
         }
         return;
+      }
+
+      // 离线满修为与大境界都由玩家在目标栏发起，取消渡劫后可再次发起。
+      if (!requested && (manual || player.realmLevel >= 9 || useUIStore.getState().awaitBreakthrough)) {
+        if (player.exp > player.maxExp) setPlayerRef.current(p => p && storeOverflowExp(p));
+        return;
+      }
+      if (requested) {
+        isTribulationTriggeredRef.current = false;
+        useUIStore.setState({ awaitBreakthrough: false, autoMeditate: false, autoAdventure: false });
       }
 
       // 如果经验值超过 maxExp，说明是新的经验值增加，重置标志位允许触发
@@ -104,9 +119,10 @@ export function useLevelUp({
         const config = TRIBULATION_CONFIG[targetRealm];
         const tribulationName = config?.tribulationLevel || `${targetRealm}天劫`;
 
+        const trial = createTribulationState(player, targetRealm);
         // 显示确认弹窗
         showConfirm(
-          `你的${tribulationName}来了，是否现在渡劫？`,
+          `${getTribulationDescription(tribulationName, trial.deathProbability)} 是否现在渡劫？`,
           '确认渡劫',
           () => {
             // 停止自动历练，防止天劫期间后台继续冒险
@@ -114,8 +130,7 @@ export function useLevelUp({
             if (uiState.autoAdventure) {
               useUIStore.setState({ autoAdventure: false, pausedByTribulation: true });
             }
-            const newTribulationState = createTribulationState(player, targetRealm);
-            setTribulationState(newTribulationState);
+            setTribulationState(trial);
           },
           () => {
             setTribulationState(null);
@@ -131,7 +146,7 @@ export function useLevelUp({
     }
     // 移除不稳定的函数依赖，使用 ref 访问最新值
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player?.exp, player?.maxExp, player?.realm, player?.realmLevel, tribulationState?.isOpen, autoAdventure]);
+  }, [manual, requested, player?.exp, player?.maxExp, player?.realm, player?.realmLevel, tribulationState?.isOpen, autoAdventure]);
 
   // 监听突破成功，重置天劫标志
   const prevRealmRef = useRef<{ realm: string; level: number } | null>(null);

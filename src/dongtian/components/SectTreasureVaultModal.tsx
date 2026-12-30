@@ -1,5 +1,5 @@
 import React, { useMemo, useEffect, useCallback } from 'react';
-import { PlayerStats, Item, ItemRarity } from '../types';
+import { type PlayerStats, type Item, type ItemRarity } from '../types';
 import { LOOT_ITEMS } from '../services/battleService';
 import { uid } from '../utils/gameUtils';
 import { getRarityBadge } from '../utils/rarityUtils';

@@ -3,7 +3,7 @@
  * 当玩家同时修炼特定功法组合时，触发套装效果
  */
 
-import { BuildArchetypeKind } from '../types';
+import { type BuildArchetypeKind } from '../types';
 
 export interface ArtSynergySet {
   id: string;

@@ -4,8 +4,8 @@
  */
 import { useMemo } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { Item, BattleResult, ShopItem } from '../types';
-import { PlayerStats } from '../types';
+import { type Item, type BattleResult, type ShopItem } from '../types';
+import { type PlayerStats } from '../types';
 
 interface UseAppViewHandlersProps {
   // Handlers

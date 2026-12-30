@@ -1,12 +1,12 @@
 /**
  * 装备洗炼工具函数
  */
-import { Item, ItemRarity, PlayerStats, ItemType } from '../types';
+import { type Item, type ItemRarity, type PlayerStats, ItemType } from '../types';
 import {
   REFORGE_AFFIX_DEFINITIONS,
   REFORGE_AFFIX_TYPES,
   REFORGE_RARITY_CONFIGS,
-  ReforgeAffixType,
+  type ReforgeAffixType,
   getReforgeCost,
 } from '../constants/reforge';
 

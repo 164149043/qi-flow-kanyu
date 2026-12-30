@@ -1,5 +1,5 @@
 import React from 'react';
-import { BattleReplay } from '../../services/battleService';
+import { type BattleReplay } from '../../services/battleService';
 
 interface UseBattleHandlersProps {
   battleReplay: BattleReplay | null;

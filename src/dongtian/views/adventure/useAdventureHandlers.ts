@@ -1,11 +1,11 @@
 import React from 'react';
-import { PlayerStats, AdventureType, ShopType, RealmType, AdventureResult, DifficultyMode } from '../../types';
+import { type PlayerStats, type AdventureType, ShopType, RealmType, type AdventureResult, type DifficultyMode } from '../../types';
 import { REALM_ORDER, HEAVEN_EARTH_SOUL_BOSSES, GAME_BALANCE } from '../../constants/index';
 import { getDifficultyBalance } from '../../constants/balance';
 import {
   shouldTriggerBattle,
   resolveBattleEncounter,
-  BattleReplay,
+  type BattleReplay,
 } from '../../services/battleService';
 import { executeAdventureCore } from './executeAdventureCore';
 import {
@@ -543,6 +543,9 @@ export function useAdventureHandlers({
           const shopTypes = [ShopType.Village, ShopType.City, ShopType.Sect, ShopType.LimitedTime, ShopType.BlackMarket, ShopType.Reputation];
           const randomShopType =
             shopTypes[Math.floor(Math.random() * shopTypes.length)];
+          setPlayer(prev => ({
+            ...prev, statistics: { ...prev.statistics, adventureCount: prev.statistics.adventureCount + 1 },
+          }));
           onOpenShop(randomShopType);
           setLoading(false);
           setCooldown(2);

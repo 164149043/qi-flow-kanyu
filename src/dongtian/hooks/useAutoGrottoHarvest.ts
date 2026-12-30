@@ -5,7 +5,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { PlayerStats } from '../types';
+import { type PlayerStats } from '../types';
 import { HERBARIUM_REWARDS, PLANTABLE_HERBS } from '../constants/index';
 import { addItemToInventory } from '../utils/inventoryUtils';
 import { ItemType } from '../types';

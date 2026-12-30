@@ -4,7 +4,7 @@
  * 每种物品类型每个品级各10件，共计160件
  */
 
-import { Item, ItemType, ItemRarity, EquipmentSlot } from '../types';
+import { type Item, ItemType, type ItemRarity, EquipmentSlot } from '../types';
 import { EQUIPMENT_MIN_STATS } from '../utils/itemUtils';
 
 // 名称生成词库

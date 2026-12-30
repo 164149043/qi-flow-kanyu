@@ -3,7 +3,7 @@
  * 处理回合制战斗结果，更新玩家状态、处理物品奖励等
  */
 import type { Dispatch, SetStateAction } from 'react';
-import { Item, ItemType, PlayerStats, SectRank} from '../types';
+import { type Item, ItemType, type PlayerStats, SectRank} from '../types';
 import { addItemToInventory } from '../utils/inventoryUtils';
 import {
   SECT_PROMOTION_BASE_REWARDS,
@@ -118,6 +118,9 @@ export function useBattleResultHandler({
 
         // 更新战斗统计
         const newStatistics = { ...prev.statistics };
+        if (result.adventureType === 'normal' || result.adventureType === 'lucky' || result.adventureType === 'secret_realm') {
+          newStatistics.adventureCount = (newStatistics.adventureCount || 0) + 1;
+        }
         if (result.victory) {
           newStatistics.killCount += 1;
           // 更新击杀任务进度

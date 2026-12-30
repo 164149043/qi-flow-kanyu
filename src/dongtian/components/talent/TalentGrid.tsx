@@ -1,5 +1,5 @@
 import React from 'react';
-import { Talent } from '../../types';
+import { type Talent } from '../../types';
 import { canAffordTalent, getTalentById } from '../../utils/talentUtils';
 import TalentCard from './TalentCard';
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { AlertType } from '../components/AlertModal';
+import { type AlertType } from '../components/AlertModal';
 import { setGlobalAlertSetter } from '../utils/toastUtils';
 
 export interface AlertState {

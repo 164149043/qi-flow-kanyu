@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Keyboard, Edit2, RotateCcw, Save, AlertCircle } from 'lucide-react';
-import { KeyboardShortcut, formatShortcut } from '../hooks/useKeyboardShortcuts';
-import { KeyboardShortcutConfig } from '../types';
+import { type KeyboardShortcut, formatShortcut } from '../hooks/useKeyboardShortcuts';
+import { type KeyboardShortcutConfig } from '../types';
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_DESCRIPTIONS,

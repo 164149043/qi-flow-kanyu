@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Shield, Sword, SkipForward } from 'lucide-react';
-import { BattleReplay } from '../services/battleService';
+import { type BattleReplay } from '../services/battleService';
 import { Modal } from './common';
 import BattleResultSummary from './BattleResultSummary';
 

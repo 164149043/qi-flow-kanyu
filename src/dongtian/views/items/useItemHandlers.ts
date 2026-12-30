@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlayerStats, Item, Pet, ItemType, ItemRarity, RealmType } from '../../types';
+import { type PlayerStats, type Item, type Pet, ItemType, type ItemRarity, RealmType } from '../../types';
 import { PET_TEMPLATES, DISCOVERABLE_RECIPES, getRandomPetName, REALM_ORDER, REALM_DATA } from '../../constants/index';
 import { uid } from '../../utils/gameUtils';
 import { showConfirm } from '../../utils/toastUtils';

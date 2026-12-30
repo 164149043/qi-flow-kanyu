@@ -3,7 +3,7 @@
  * 单存档模式：仅使用 STORAGE_KEYS.SAVE 存储当前存档
  */
 
-import { PlayerStats, LogEntry, RealmType, MarketItem } from '../types';
+import { type GameSettings, type PlayerStats, type LogEntry, RealmType, type MarketItem } from '../types';
 import { REALM_DATA, getRealmMaxExp } from '../constants/realms';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 
@@ -48,6 +48,7 @@ export const ensurePlayerStatsCompatibility = (loadedPlayer: any): PlayerStats =
 
   return {
     ...loadedPlayer,
+    inventory: (loadedPlayer.inventory ?? []).map((item: any) => item.type === 'Herb' ? { ...item, type: '草药' } : item),
     talentIds: migratedTalentIds,
     realm: safeRealm,
     realmLevel: safeRealmLevel,
@@ -150,6 +151,7 @@ export const ensurePlayerStatsCompatibility = (loadedPlayer: any): PlayerStats =
 };
 
 export interface SaveData {
+  difficulty?: GameSettings['difficulty'];
   player: PlayerStats;
   logs: LogEntry[];
   timestamp: number;
@@ -163,7 +165,8 @@ export interface SaveData {
 export const saveGameData = (
   player: PlayerStats,
   logs: LogEntry[],
-  marketItems?: MarketItem[]
+  marketItems: MarketItem[] = [],
+  difficulty?: GameSettings['difficulty']
 ): boolean => {
   try {
     const saveData: SaveData = {
@@ -171,10 +174,14 @@ export const saveGameData = (
       logs,
       timestamp: Date.now(),
       lastActiveTime: Date.now(),
-      marketItems,
+      marketItems: marketItems.filter(item => item.sellerId === 'player'),
+      difficulty,
     };
-    localStorage.setItem(STORAGE_KEYS.SAVE, JSON.stringify(saveData));
-    localStorage.setItem(STORAGE_KEYS.SAVE_BACKUP, JSON.stringify(saveData));
+    const encoded = JSON.stringify(saveData);
+    const previous = loadGameData();
+    // 备份上一份完整快照，损坏的主档不能覆盖可恢复的备份。
+    if (previous) localStorage.setItem(STORAGE_KEYS.SAVE_BACKUP, JSON.stringify(previous));
+    localStorage.setItem(STORAGE_KEYS.SAVE, encoded);
     return true;
   } catch (error) {
     console.error('保存存档失败:', error);
@@ -189,7 +196,16 @@ export const loadGameData = (): SaveData | null => {
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.SAVE);
     if (!saved) return null;
-    return JSON.parse(saved);
+    const data = importSave(saved);
+    // 旧版主档漏写挂单，仅合并同一轮保存产生的备份。
+    if (data && !data.marketItems) {
+      const backup = loadBackupSaveData();
+      if (backup?.marketItems && backup.timestamp === data.timestamp &&
+          JSON.stringify(backup.player) === JSON.stringify(data.player)) {
+        data.marketItems = backup.marketItems.filter(item => item.sellerId === 'player');
+      }
+    }
+    return data;
   } catch (error) {
     console.error('加载存档失败:', error);
     return null;
@@ -215,7 +231,7 @@ export const loadBackupSaveData = (): SaveData | null => {
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.SAVE_BACKUP);
     if (!saved) return null;
-    return JSON.parse(saved);
+    return importSave(saved);
   } catch (error) {
     console.error('加载备份存档失败:', error);
     return null;
@@ -325,7 +341,16 @@ export const importSave = (encodedString: string): SaveData | null => {
     const saveData: SaveData = JSON.parse(jsonString);
 
     // 验证数据结构
-    if (!saveData.player || !Array.isArray(saveData.logs)) {
+    const p = saveData?.player;
+    if (!p || typeof p.name !== 'string' || !p.name.trim() ||
+        !Object.hasOwn(REALM_DATA, p.realm) || !Number.isFinite(p.realmLevel) ||
+        !Array.isArray(p.inventory) || !p.inventory.every(i => i && typeof i.name === 'string') ||
+        (p.cliffQuest && (!['wood', 'fire'].includes(p.cliffQuest.route) || !Number.isFinite(p.cliffQuest.startCount))) ||
+        !Array.isArray(p.achievements) || !Array.isArray(p.cultivationArts) ||
+        !Array.isArray(saveData.logs) || !saveData.logs.every(l => l && typeof l.text === 'string') ||
+        (saveData.marketItems != null && (!Array.isArray(saveData.marketItems) ||
+          !saveData.marketItems.every(i => i && typeof i.id === 'string' && Number.isFinite(i.price)))) ||
+        (saveData.difficulty != null && !['easy','normal','hard'].includes(saveData.difficulty))) {
       return null;
     }
 

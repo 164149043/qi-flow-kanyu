@@ -1,6 +1,6 @@
 import React from 'react';
 import { Trophy, Star } from 'lucide-react';
-import { PlayerStats, Achievement, ItemRarity } from '../types';
+import { type PlayerStats, type Achievement, type ItemRarity } from '../types';
 import { ACHIEVEMENTS } from '../constants/index';
 import { getRarityTextColor, getRarityBorder } from '../utils/rarityUtils';
 import { getGlobalAchievementIds } from '../utils/achievementUtils';

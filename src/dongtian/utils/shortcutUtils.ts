@@ -1,5 +1,5 @@
-import { KeyboardShortcutConfig } from '../types';
-import { KeyboardShortcut } from '../hooks/useKeyboardShortcuts';
+import { type KeyboardShortcutConfig } from '../types';
+import { type KeyboardShortcut } from '../hooks/useKeyboardShortcuts';
 
 /**
  * 默认快捷键配置

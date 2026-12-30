@@ -3,13 +3,13 @@
  * 负责两门心法功法的道蕴熔炼、神通生成、道法强化与属性加成计算
  */
 
-import { PlayerStats, CultivationArt, CustomSpell } from '../types';
+import { type PlayerStats, type CultivationArt, type CustomSpell } from '../types';
 import {
   CUSTOM_SPELL_CONFIG,
   SPELL_PREFIXES,
   SPELL_SUFFIXES,
   ART_GRADE_MULTIPLIER,
-  SpellEffectValues,
+  type SpellEffectValues,
   getCustomSpellMaxSlots,
   getCustomSpellUpgradeCost,
 } from '../constants/customSpell';

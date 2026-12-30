@@ -2,7 +2,7 @@
  * 自创神通系统相关常量与配置
  */
 
-import { RealmType, ArtGrade } from '../types';
+import { RealmType, type ArtGrade } from '../types';
 
 export interface SpellEffectValues {
   attackPercent?: number;

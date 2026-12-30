@@ -2,7 +2,7 @@
  * 日常任务系统相关常量
  */
 
-import { DailyQuestType, ItemRarity, RealmType, Recipe } from '../types';
+import { type DailyQuestType, type ItemRarity, RealmType, type Recipe } from '../types';
 import { RARITY_MULTIPLIERS } from './items';
 import { REALM_ORDER } from './realms';
 

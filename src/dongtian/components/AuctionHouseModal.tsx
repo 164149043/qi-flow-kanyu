@@ -1,6 +1,7 @@
+import { marketReference } from '../services/auctionService';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Modal from './common/Modal';
-import { MarketItem, PlayerStats } from '../types';
+import { type MarketItem, type PlayerStats } from '../types';
 import { getRarityTextColor, getRarityBorder } from '../utils/rarityUtils';
 import { formatNumber } from '../utils/formatUtils';
 import { RefreshCw, Coins, Store, X, Package, Filter, Search, Inbox, ScrollText } from 'lucide-react';
@@ -451,6 +452,7 @@ export default function TradeMarketModal({
                   const priceNum = parseInt(priceVal) || 0;
                   const maxQuantity = Math.max(1, item.quantity || 1);
                   const quantityNum = Math.max(1, Math.min(parseInt(quantityVal) || 1, maxQuantity));
+                  const reference = marketReference(item, quantityNum);
                   const unitPrice = quantityNum > 0 ? Math.floor(priceNum / quantityNum) : 0;
 
                   return (
@@ -512,8 +514,8 @@ export default function TradeMarketModal({
                           上架
                         </button>
                       </div>
-                      <div className="mt-1 text-[11px] text-stone-600 text-right">
-                        上架 x{quantityNum} / {maxQuantity}
+                      <div className="mt-1 text-xs text-stone-400 text-right">
+                        {priceNum > reference * 10 && <span className="text-red-300">报价过高，无人收购 · </span>}参考总价 {formatNumber(reference)} · 上架 x{quantityNum} / {maxQuantity}
                         {priceNum > 0 && quantityNum > 1 ? `，约 ${formatNumber(unitPrice)} 灵石/个` : ''}
                       </div>
                     </div>
@@ -529,7 +531,7 @@ export default function TradeMarketModal({
             <ul className="space-y-0.5 list-disc list-inside">
               <li>已装备或锁定的物品不可上架</li>
               <li>上架后物品从背包移除，下架后归还</li>
-              <li>同一件物品不可重复上架</li>
+              <li>挂满 90 秒后，打开交易行或切回购买时结算。高于参考价越多越难售出，超过十倍无人收购。</li>
               <li>物品售出后你将在日志中收到通知</li>
             </ul>
           </div>

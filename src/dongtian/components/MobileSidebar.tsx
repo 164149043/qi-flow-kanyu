@@ -1,6 +1,6 @@
 import React, { useMemo, useCallback, useState } from 'react';
 import {
-  Menu,
+  Calendar,
   X,
   BookOpen,
   Backpack,
@@ -31,6 +31,7 @@ interface Props {
   onOpenPet: () => void;
   onOpenLottery: () => void;
   onOpenSettings: () => void;
+  onOpenDailyQuest?: () => void;
   onOpenGrotto?: () => void;
   onOpenDebug?: () => void;
   isDebugModeEnabled?: boolean;
@@ -51,6 +52,7 @@ const MobileSidebar: React.FC<Props> = ({
   onOpenPet,
   onOpenLottery,
   onOpenSettings,
+  onOpenDailyQuest,
   onOpenGrotto,
   onOpenDebug,
   isDebugModeEnabled = false,
@@ -87,7 +89,6 @@ const MobileSidebar: React.FC<Props> = ({
         icon: Store,
         label: '交易行',
         onClick: () => {
-          useUIStore.getState().setMarketItems([]);
           useUIStore.getState().setModal('isTradeMarketOpen', true);
           window.dispatchEvent(new CustomEvent('open-trade-market'));
         },
@@ -126,6 +127,14 @@ const MobileSidebar: React.FC<Props> = ({
         locked: !isFeatureUnlocked(FeatureId.LOTTERY, player?.realm),
         requirement: getFeatureRequirementText(FeatureId.LOTTERY),
       },
+      ...(onOpenDailyQuest ? [{
+        icon: Calendar,
+        label: '日常',
+        onClick: onOpenDailyQuest,
+        color: 'text-mystic-gold',
+        locked: !isFeatureUnlocked(FeatureId.DAILY_QUEST, player?.realm),
+        requirement: getFeatureRequirementText(FeatureId.DAILY_QUEST),
+      }] : []),
       ...(onOpenGrotto
         ? [
             {
@@ -165,7 +174,8 @@ const MobileSidebar: React.FC<Props> = ({
       onOpenPet,
       onOpenLottery,
       onOpenSettings,
-      onOpenGrotto,
+      onOpenDailyQuest,
+  onOpenGrotto,
       onOpenDebug,
       isDebugModeEnabled,
       achievementCount,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { EquipmentSlot, Item } from '../types';
+import { EquipmentSlot, type Item } from '../types';
 import { ShieldCheck, X, Sparkle } from 'lucide-react';
 import { getItemStats } from '../utils/itemUtils';
 import { getRarityColor, normalizeRarityValue } from '../utils/rarityUtils';

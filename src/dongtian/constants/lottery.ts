@@ -3,7 +3,7 @@
  * 包含所有抽奖奖品定义
  */
 
-import { LotteryPrize, ItemType, EquipmentSlot, ItemRarity } from '../types'
+import { type LotteryPrize, ItemType, EquipmentSlot, type ItemRarity } from '../types'
 import { generateLotteryPrizes } from '../utils/itemGenerator';
 import { FOUNDATION_TREASURES, HEAVEN_EARTH_ESSENCES, HEAVEN_EARTH_MARROWS, LONGEVITY_RULES } from './advanced';
 import { ALL_PILL_RECIPES, COMMON_PILLS } from './items';

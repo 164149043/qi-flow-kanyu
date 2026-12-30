@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Modal from './common/Modal';
 import { Zap, Shield, Sword, Heart, Eye, Gauge, Skull, CheckCircle2, XCircle, Sparkles, Grid3X3, HelpCircle, Lightbulb } from 'lucide-react';
-import { TribulationState, TribulationResult } from '../types';
+import { type TribulationState, type TribulationResult } from '../types';
 import {
   formatAttributeBonus,
   formatEquipmentBonus,

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { CultivationArt, RealmType, PlayerStats, ArtGrade } from '../types';
+import { type CultivationArt, RealmType, type PlayerStats, type ArtGrade } from '../types';
 import { CULTIVATION_ARTS, REALM_ORDER, getActiveSynergies, ART_SYNERGY_SETS, calculateBuildAffinityTotals, BUILD_THRESHOLD_BONUSES } from '../constants/index';
 import { BookOpen, Check, Lock, Search, X, Zap, Star, TrendingUp, Wand, Sparkles, Flame, Trash2, ArrowUpCircle } from 'lucide-react';
 import { Modal } from './common';

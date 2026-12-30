@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  User,
+  Flower2,
   Sword,
   Mountain,
   Sparkles,
@@ -61,7 +61,7 @@ function ActionBar({
     'opacity-35 cursor-not-allowed bg-stone-900 border-stone-800';
 
   return (
-    <div className="bg-paper-800 p-3 md:p-4 border-t border-stone-700 grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 shrink-0 fixed md:relative bottom-0 left-0 right-0 md:left-auto md:right-auto z-50 shadow-lg md:shadow-none">
+    <div className="dt-actions bg-paper-800 p-3 md:p-4 border-t border-stone-700 grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 shrink-0 fixed md:relative bottom-0 left-0 right-0 md:left-auto md:right-auto z-50 shadow-lg md:shadow-none">
       <div className="relative">
         <button
           onClick={onMeditate}
@@ -76,7 +76,7 @@ function ActionBar({
             ${autoMeditate ? 'border-mystic-jade border-2' : ''}
           `}
         >
-          <User
+          <Flower2
             size={24}
             className="md:w-6 md:h-6 mb-1.5 md:mb-2 text-mystic-jade"
           />
@@ -100,6 +100,7 @@ function ActionBar({
                 : 'bg-stone-700/80 text-stone-400 hover:bg-stone-600'
             }
           `}
+          aria-pressed={autoMeditate}
           title={autoMeditate ? '关闭自动打坐' : '开启自动打坐'}
         >
           {autoMeditate ? <Pause size={12} /> : <Play size={12} />}
@@ -148,6 +149,7 @@ function ActionBar({
                 : 'bg-stone-700/80 text-stone-400 hover:bg-stone-600'
             }
           `}
+          aria-pressed={autoAdventure || pausedByBattle}
           title={
             pausedByBattle
               ? '取消自动历练（战斗中）'
@@ -214,7 +216,7 @@ function ActionBar({
             className="md:w-6 md:h-6 mb-1.5 md:mb-2 text-stone-600"
           />
           <span className="font-serif font-bold text-base md:text-base text-stone-500">
-            炼丹 · 炼器
+            炼制
           </span>
           <span className="text-[10px] text-stone-600 mt-0.5">
             {getFeatureRequirementText(FeatureId.ALCHEMY)}
@@ -238,7 +240,7 @@ function ActionBar({
           className="md:w-6 md:h-6 mb-1.5 md:mb-2 text-cyan-400"
         />
         <span className="font-serif font-bold text-base md:text-base">
-          炼丹 · 炼器
+          炼制
         </span>
         <span className="text-xs md:text-xs text-stone-500 mt-0.5 md:mt-1">
           神丹 · 神兵
@@ -287,9 +289,7 @@ function ActionBar({
         </span>
       </button>
       )}
-      <p className="col-span-2 md:col-span-5 text-center text-[10px] md:text-xs text-stone-500 mt-1">
-        快捷键见设置
-      </p>
+
     </div>
   );
 }

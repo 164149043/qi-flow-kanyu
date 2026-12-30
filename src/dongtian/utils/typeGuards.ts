@@ -3,7 +3,7 @@
  * 用于运行时类型检查和类型安全转换
  */
 
-import { DailyQuestType } from '../types';
+import { type DailyQuestType } from '../types';
 
 /**
  * 类型守卫：检查字符串是否为有效的 DailyQuestType

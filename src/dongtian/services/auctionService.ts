@@ -1,3 +1,4 @@
+import { calculateItemSellPrice } from '../utils/itemUtils';
 /**
  * 交易行服务
  * 玩家/NPC上架物品 → 玩家购买 → 物品下架
@@ -125,4 +126,30 @@ export function processPurchase(
     return { success: false, message: `灵石不足！需要 ${item.price} 灵石。` };
   }
   return { success: true, message: '' };
+}
+
+export function marketReference(item: Item, quantity: number) {
+  return calculateItemSellPrice(item) * quantity;
+}
+
+/** price 是整单价格。未满 90 秒的挂单不参与本次结算。 */
+export function settleListings(items: MarketItem[], now: number, random = Math.random) {
+  const sold: MarketItem[] = [];
+  const kept: MarketItem[] = [];
+  let earnings = 0;
+  for (const item of items) {
+    if (item.sellerId !== 'player' || now - (item.listedAt ?? now) < 90_000) {
+      kept.push(item);
+      continue;
+    }
+    const reference = marketReference(restoreFromListing(item), item.quantity ?? 1);
+    const chance = 0.25 * Math.min(1, reference / item.price);
+    if (item.price > 0 && item.price <= reference * 10 && random() < chance) {
+      sold.push(item);
+      earnings += item.price;
+    } else {
+      kept.push(item);
+    }
+  }
+  return { sold, kept, earnings };
 }

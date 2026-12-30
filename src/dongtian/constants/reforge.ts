@@ -1,7 +1,7 @@
 /**
  * 万宝仙炉 · 装备洗炼系统配置
  */
-import { ItemRarity } from '../types';
+import { type ItemRarity } from '../types';
 
 export type ReforgeAffixType =
   | 'attackPercent'

@@ -1,4 +1,4 @@
-import { AdventureType, DifficultyMode, ItemRarity } from '../types';
+import { type AdventureType, type DifficultyMode, type ItemRarity } from '../types';
 
 type DifficultyBalance = {
   enemyPower: number;

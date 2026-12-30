@@ -1,7 +1,7 @@
-import { PlayerStats, ItemType, RealmType, AdventureResult } from '../types';
+import { type PlayerStats, ItemType, RealmType, type AdventureResult } from '../types';
 import { REALM_ORDER, FOUNDATION_TREASURES, HEAVEN_EARTH_ESSENCES, HEAVEN_EARTH_MARROWS, LONGEVITY_RULES } from '../constants/index';
 import { uid } from './gameUtils';
-import { RandomSectTask } from '../services/randomService';
+import { type RandomSectTask } from '../services/randomService';
 
 /**
  * 宗门任务工具类

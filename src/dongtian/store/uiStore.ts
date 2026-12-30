@@ -6,15 +6,15 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  Item,
-  Shop,
-  MarketItem,
-  AdventureType,
+  type Item,
+  type Shop,
+  type MarketItem,
+  type AdventureType,
   RealmType,
-  AdventureResult,
-  DifficultyMode,
+  type AdventureResult,
+  type DifficultyMode,
 } from '../types';
-import { BattleReplay } from '../services/battleService';
+import { type BattleReplay } from '../services/battleService';
 
 // Modal 状态接口
 interface ModalState {
@@ -89,6 +89,8 @@ interface UIState {
   reputationEvent: AdventureResult['reputationEvent'] | null;
 
   // 自动功能状态
+  awaitBreakthrough: boolean;
+  requestBreakthrough: boolean;
   autoMeditate: boolean;
   autoAdventure: boolean;
   pausedByShop: boolean;
@@ -202,6 +204,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   turnBasedBattleParams: null,
   itemActionLog: null,
   reputationEvent: null,
+  awaitBreakthrough: false,
+  requestBreakthrough: false,
   autoMeditate: false,
   autoAdventure: false,
   pausedByShop: false,
@@ -353,7 +357,6 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({
       modals: { ...defaultModalState },
       currentShop: null,
-      marketItems: [],
       itemToUpgrade: null,
     });
   },

@@ -16,7 +16,7 @@ import {
   Coins,
   PawPrint,
 } from 'lucide-react';
-import { PlayerStats, Pet, ItemRarity } from '../types';
+import { type PlayerStats, type Pet, type ItemRarity } from '../types';
 import { PET_TEMPLATES, RARITY_MULTIPLIERS, REALM_ORDER } from '../constants/index';
 import BatchFeedModal from './BatchFeedModal';
 import BatchReleaseModal from './BatchReleaseModal';

@@ -2,7 +2,7 @@
  * 物品系统相关常量
  */
 
-import { Item, ItemType, Recipe, ItemRarity, EquipmentSlot } from '../types';
+import { type Item, ItemType, type Recipe, type ItemRarity, EquipmentSlot } from '../types';
 import { getEquipmentUpgradeGrowth } from './balance';
 
 export const RARITY_MULTIPLIERS: Record<ItemRarity, number> = {

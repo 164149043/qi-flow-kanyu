@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { PlayerStats, AdventureResult } from '../types';
-import { RandomSectTask } from '../services/randomService';
+import { type PlayerStats, type AdventureResult } from '../types';
+import { type RandomSectTask } from '../services/randomService';
 import {
   initializeEventTemplateLibrary,
   getRandomEventTemplate,
