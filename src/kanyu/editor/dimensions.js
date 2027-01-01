@@ -203,7 +203,8 @@ export function layoutDimensions(
   { objects = [], labels = [], positionLines = [], stage, center = { x: 0, y: 0 } } = {},
   measure,
 ) {
-  if (!o || (!o.w && o.type !== 'wall' && !positionLines.length)) return [];
+  if (!o || (o.w != null && !(o.w > 0 && o.h > 0))) return [];
+  if (!o.w && o.type !== 'wall' && !positionLines.length) return [];
   const lines = edges(o);
   const boxes = obstacles(objects, labels, rotation, o, scale);
   const result = [];

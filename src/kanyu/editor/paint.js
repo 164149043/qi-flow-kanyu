@@ -163,7 +163,12 @@ export function paintCoverage(c, o, center, rotation, r) {
   }
   c.restore();
 }
+// 起笔和沿墙吸附时矩形可能暂时只有一条边。没有宽高字段的独立点标注仍需显示。
+const drawable = (o) => o.w == null || (o.w > 0 && o.h > 0);
+
 export function paintPlan(c, objects, selected, rotation, editing, opacity, scale, overlay, feedback) {
+  objects = objects.filter(drawable);
+  if (selected && !drawable(selected)) selected = null;
   const interactive = editing && feedback?.interactive !== false;
   const hover = interactive && feedback?.hover;
   const rooms = objects.filter((o) => ROOM_TYPES[o.type] || o.rings);
@@ -302,8 +307,8 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
         const values = o.rings[0].map((p) => p[axis]);
         return Math.max(...values) - Math.min(...values);
       };
-      const width = o.w || extent(0),
-        height = o.h || extent(1);
+      const width = o.rings ? extent(0) : o.w,
+        height = o.rings ? extent(1) : o.h;
       for (const d of [0.14, -0.14, 0.28, -0.28]) {
         for (const p of [
           { x: o.x, y: o.y + d * height },

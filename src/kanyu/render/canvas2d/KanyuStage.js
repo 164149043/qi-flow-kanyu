@@ -97,6 +97,17 @@ export class KanyuStage {
   /** 渲染：①旋转层(户型图底图,绕盘心转) → ②非旋转层(5盘式,钉死方位,叠在上) → ③固定覆盖(方位标)。
    *  panzoom(translate+scale)所有层共享；rotation 只作用于 rotate=true 的层。 */
   render() {
+    try {
+      this._renderFrame();
+    } catch (error) {
+      // 图层可能在多次 save() 后中断。仅出错时清空画布状态栈并恢复像素倍率，
+      // 防止下一帧叠加上次的位移、旋转或裁剪，保留用户当前视角。
+      this.stage.resize(this.w, this.h);
+      throw error;
+    }
+  }
+
+  _renderFrame() {
     const { ctx } = this.stage;
     this.stage.clear(this.bgColor);
     ctx.save();

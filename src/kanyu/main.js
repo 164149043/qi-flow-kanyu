@@ -1796,7 +1796,8 @@ document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
 $('type').value = 'living';
 $('type').onchange = () => {
   if (ed.tool === 'outline') ed.onOutlineChange();
-  else if (ed.tool !== 'mark') setTool('room');
+  // 已在画房间时只切换新房间的用途，保留首个角点和已输入的宽深。
+  else if (ed.tool !== 'mark' && ed.tool !== 'room') setTool('room');
 };
 $('jumpPanel').onclick=()=>{
   if (window.scrollY>80) window.scrollTo(0,0);

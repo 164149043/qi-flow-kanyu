@@ -631,6 +631,7 @@ export function createEditor(
                 : tool === 'pen'
                   ? { type: tool, points: [[p.x, p.y]] }
                   : newOpening(tool, p, e);
+        if (tool === 'room') ed.guide = { b: drag.end };
         if (tool === 'wall') Object.assign(o, { x2: drag.end.x, y2: drag.end.y });
         if (ed.tool === 'divider') o.virtual = true;
         ed.objects.push(o);
@@ -733,9 +734,9 @@ export function createEditor(
         drag.geometry.resize(a.x < source.x ? 1 : 3, b.x);
         drag.geometry.resize(a.y < source.y ? 2 : 0, b.y);
       } else if (tool === 'room') {
-        ed.guide = { b };
         drag.end = b;
         Object.assign(o, rectangle(a, b));
+        ed.guide = o.w && o.h ? { b } : { a, b, room: true, preview: true };
       } else if (corner) {
         const end = drawingPoint(q, e, corner, drag.segments);
         ed.guide = { a: corner, b: end };
