@@ -1023,3 +1023,47 @@ progress::-webkit-progress-value {
 
 #hint.warning { color: #a04425; font-weight:600; }
 .expanded #jumpPanel { display:none; }
+
+/* 八宅显示切换放在图纸上方，缩放、编辑与其他图层仍使用原控件。 */
+#bzControls {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  background: #edf1eb;
+  padding: 3px;
+  border-radius: 8px;
+  margin-left: auto;
+}
+[data-view]:not([data-view='report']) #bzControls { display: none; }
+#bzControls button {
+  white-space: nowrap;
+  font-size: 13px;
+  padding: 7px 11px;
+  line-height: 1.4;
+  border-radius: 6px;
+}
+#bzControls button[aria-pressed='true'] {
+  background: #126354;
+  color: white;
+  box-shadow: 0 1px 3px #17382f1a;
+}
+#bzControls #bzVisible { border-left: 1px solid #d5ddd5; border-radius: 0 6px 6px 0; }
+[data-view='report'] .bar { container-type: inline-size; }
+@container (max-width: 480px) {
+  [data-view='report'] #hint { display: none; }
+}
+@container (max-width: 335px) {
+  [data-view='report'] #modeTitle { display: none; }
+  #bzControls { margin: auto; }
+}
+[data-view='report'] #stageWrap {
+  background: radial-gradient(#d9ded5 0.85px, transparent 1px) center/18px 18px, #f9f8f2;
+}
+@media(max-width: 880px) {
+  #bazhaiGridPanel, #bazhaiGridPanel .bz-section { scroll-margin-top: calc(114px + max(365px, 54dvh)); }
+  #bzControls button { padding: 6px 9px; }
+}
+
+@media (max-width: 880px) and (max-height: 540px) {
+  #bazhaiGridPanel, #bazhaiGridPanel .bz-section { scroll-margin-top: 112px; }
+}

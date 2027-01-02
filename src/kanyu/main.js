@@ -19,7 +19,7 @@ import { degToGua } from './core/fengshui/bazhai.js';
 import { BAGUA_BY_NAME } from './core/index.js';
 import { getJiuxingDetail } from './core/fengshui/feixing-detail.js';
 import { classifyMountain } from './core/fengshui/twentyfour.js';
-import { getBazhaiDetail, DAYOUNIAN_SONG } from './core/fengshui/bazhai-detail.js';
+import { installBazhaiPanel } from '../ui/BazhaiPanel.js';
 
 import { KanyuStage } from './render/canvas2d/KanyuStage.js';
 import {
@@ -62,7 +62,7 @@ import { checkLayout } from './editor/layout.js';
 import { drawFinding, renderLayout } from './editor/layout-panel.js';
 import { freeEnds, openingSpan, isOpening, sample, title, pick, bounds } from './editor/model.js';
 import { areaOf, order } from './editor/geometry.js';
-import { paintPlan, paintRing, paintCoverage, sectorColors } from './editor/paint.js';
+import { paintPlan, paintRing, ringHit, paintCoverage, sectorColors } from './editor/paint.js';
 import { posToGong } from './core/fengshui/geju.js';
 import './workbench.css';
 const $ = (id) => document.getElementById(id);
@@ -166,7 +166,6 @@ ${Object.entries(tools)
 <section class="report">
 <h3>分析图层</h3>
         <div id="layerToggles" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
-<label><input id="full" type="checkbox"> 完整八宅盘</label>
 <label>盘面透明度<input type="range" id="alpha" min=".1" max="1" step=".05" value=".65"></label>
       <div class="panel" id="taijiPanel" style="display:none;">
         <div class="label" style="margin-bottom:8px;">动态九宫 · 盘式切换</div>
@@ -217,7 +216,10 @@ ${Object.entries(tools)
       </div>
 </details></aside>
 <main>
-<div class="bar"><b id="modeTitle"></b><span id="hint" role="status"></span><button id="finishPath" hidden>结束</button><button id="pendingNav" hidden></button><button id="undo" aria-label="撤销" title="撤销 Ctrl+Z">↶</button><button id="redo" aria-label="重做" title="重做 Ctrl+Shift+Z">↷</button></div>
+<div class="bar"><b id="modeTitle"></b><span id="hint" role="status"></span><div id="bzControls" class="report" role="group" aria-label="八宅显示">
+  <button id="bzSimple">简洁</button><button id="bzAnalyze">分析</button><button id="full" title="完整八宅盘">全盘</button>
+  <button id="bzVisible" aria-controls="bazhaiGridPanel"></button>
+</div><button id="finishPath" hidden>结束</button><button id="pendingNav" hidden></button><button id="undo" aria-label="撤销" title="撤销 Ctrl+Z">↶</button><button id="redo" aria-label="重做" title="重做 Ctrl+Shift+Z">↷</button></div>
 <div id="stageWrap"><canvas id="stage"></canvas>
 <div class="north">N<i></i></div>
 <div id="roomUse" role="group" hidden></div>
@@ -238,13 +240,14 @@ ${Object.entries(tools)
 <aside class="right">
 <section id="properties" class="edit"></section>
 <section id="orientation" class="orient"></section>
+<section class="report" id="bazhaiGridPanel"></section>
 <section class="report" id="scorePanel"></section>
 <section class="report" id="layoutPanel"></section>
 <section><h3 id="listTitle"></h3><div id="list"></div></section>
 <section id="items"></section>
 <section class="report" id="annual"></section>
 <details class="report" id="grids"><summary>九宫与盘局详解</summary>
-<div id="bazhaiGridPanel"></div><div id="jiuxingGridPanel" style="display:none"></div><div id="infoPanel"></div>
+<div id="jiuxingGridPanel" style="display:none"></div><div id="infoPanel"></div>
       <div id="descPanels" style="display:flex;flex-direction:column;gap:12px;"></div>
 </details>
 </aside></div>`;
@@ -316,6 +319,7 @@ const recovery = installOutlineRecovery(ed, () => unitsPerMeter, () => setTool('
 const trace = createTracing($('imageTools'), ed, stage, layerSize);
 const precise = installPrecision($('precise'),ed,stage,()=>unitsPerMeter,()=>!!floorplanImg || !!meta.imageKey);
 let finding = null;
+let bzSelGong = null, fullPlate = false;
 stage.addOverlay('形势定位', (ctx) => {
   if (mode === 'report' && finding) drawFinding(ctx, finding, stage, ed.center);
 });
@@ -350,7 +354,7 @@ stage.addLayer(
       mode === 'edit',
       showImage ? 0.28 : 1,
       stage.scale,
-      mode === 'report' && ed.selected
+      mode === 'report' && ed.selected && fullPlate && bazhaiLayer.visible
         ? () => paintCoverage(ctx, ed.selected, ed.center, stage.rotation, stage.plateScale * innerR)
         : null,
       { hover:ed.hover, interactive:editing && ed.tool==='select', labels:editing ? labels : undefined },
@@ -413,12 +417,17 @@ stage.addLayer(
   (ctx) => {
     if (!data.bazhai) return;
     const d = +$('doorSlider').value;
-    if ($('full').checked || (!ed.objects.length && !floorplanImg))
+    if (fullPlate)
       drawBazhaiRoundLayer(ctx, data.bazhai, degToGua(d), d, layerSize / 2);
-    else paintRing(ctx, data.bazhai, layerSize / 2, true, stage.scale * stage.plateScale);
+    else paintRing(ctx, data.bazhai, layerSize / 2, true, stage.scale * stage.plateScale, {
+      selected: bzSelGong,
+      coverage: rooms[selectedRoomIndex()]?.coverage,
+      alpha: +$('alpha').value,
+    });
   },
   true,
 );
+const bazhaiLayer = stage.layers.find(l => l.name === '八宅');
 stage.addLayer('九星', (ctx) => data.yearFx && drawFeixingYearLayer(ctx, data.yearFx, layerSize / 3), false);
 stage.addLayer(
   '动态九宫',
@@ -429,7 +438,7 @@ for (const layer of stage.layers.filter((l) => !l.rotate && l.name !== '定向')
   const render = layer.render;
   layer.render = (ctx) => {
     if (mode !== 'report') return;
-    ctx.globalAlpha = layer.name === '八宅' && !$('full').checked ? 1 : +$('alpha').value;
+    ctx.globalAlpha = layer.name === '八宅' && !fullPlate ? 1 : +$('alpha').value;
     render(ctx);
   };
 }
@@ -457,7 +466,12 @@ function defaultView(w, h) {
   }
   const b = bounds(ed.objects),
     rad = Math.hypot(b.w / 2 + Math.abs(b.x - ed.center.x), b.h / 2 + Math.abs(b.y - ed.center.y));
-  const span = Math.max(760 * stage.plateScale, rad * 2 + 48, trace.extent(floorplanImg,ed.center));
+  const light = mode === 'report' && bazhaiLayer.visible && !fullPlate;
+  const span = Math.max((light ? 860 : 760) * stage.plateScale, rad * 2 + 48, trace.extent(floorplanImg,ed.center));
+  if (light) {
+    const bottom = toolbarHeight();
+    return { scale: Math.max(0.05, Math.min(w - 10, h - bottom - 12) / span), offsetX: 0, offsetY: -bottom / 2 };
+  }
   return { scale: Math.max(0.25, Math.min(w, h - 58) / span), offsetX: 0, offsetY: -22 };
 }
 function fit(preserveView = false) {
@@ -538,6 +552,7 @@ for (const ld of LAYER_DEFS) {
     <div class="dp-data" style="margin-top:8px;font-size:12px;line-height:1.8;"></div>`;
   descWrap.appendChild(dp);
   lbl.querySelector('input').addEventListener('change', (e) => {
+    if (ld.key === '八宅' && !e.target.checked) bzSelGong = null;
     stage.setLayerVisible(ld.key, e.target.checked);
     dp.style.display = e.target.checked ? 'block' : 'none';
     // 八宅/九星图层开关 → 对应右侧栏九宫卡同步显隐（点标签才出九宫图）
@@ -552,6 +567,10 @@ for (const ld of LAYER_DEFS) {
         gp.style.display = e.target.checked ? '' : 'none';
         if (e.target.checked) gm[1]();
       }
+    }
+    if (ld.key === '八宅' && ready && mode === 'report') {
+      syncBazhaiControls();
+      fit(stage.viewAdjusted);
     }
     // 动态九宫开关 → 盘式切换卡显隐 + 太极漂浮 rAF 启停（仅可见时跑，关掉立即停）
     if (ld.key === '动态九宫') {
@@ -851,89 +870,81 @@ document.getElementById('hlDate').addEventListener('change', (e) => {
   const [y, m, d] = e.target.value.split('-').map(Number);
   if (y) fillHuangli(new Date(y, m - 1, d));
 });
-// ── A-4b 右侧栏「八宅吉凶」九宫全盘卡：点画布八宅方位/中宫 → 此卡高亮 + 展开详情 ──
-let bzSelGong = null; // 当前选中宫（null=仅全盘概览）
-const BZ_GRID = ['乾', '坎', '艮', '兑', null, '震', '坤', '离', '巽']; // 上北下南·左西右东（同画布方位）
+// 八宅盘和侧栏只共享当前选择，点选不修改户型或触发保存。
 function palaceOf(gong) {
-  return data.bazhai && data.bazhai.palaces.find((p) => p.gong === gong);
+  return data.bazhai?.palaces.find(p => p.gong === gong);
 }
-// 八星五行描述（图示"火次凶星/木第一吉"样式）：五行 + nature，生气"第一吉星"省"星"作"第一吉"
-function elemDesc(info) {
-  const nat = getBazhaiDetail(info.name).nature;
-  return info.wuxing + (nat === '第一吉星' ? '第一吉' : nat);
+function selectedRoomIndex() {
+  if (!ed.selected || !ROOM_TYPES[ed.selected.type]) return null;
+  return ed.objects.filter(o => ROOM_TYPES[o.type]).indexOf(ed.selected);
 }
-function renderBazhaiGrid(selGong) {
-  const panel = document.getElementById('bazhaiGridPanel');
-  if (!panel || !data.bazhai) return;
-  if (selGong !== undefined) bzSelGong = selGong;
-  const b = data.bazhai;
-  const zuoDir = palaceOf(b.zuoGua).dir,
-    xiangDir = palaceOf(b.xiangGua).dir;
-
-  const cells = BZ_GRID.map((gong) => {
-    if (!gong) {
-      // 中宫：宅名 + 坐向 + 歌诀入口
-      const sel = bzSelGong === '中';
-      return `<div class="bzc bzc-c" data-gong="中" style="background:var(--gold-a12);border-color:${sel ? 'var(--gold)' : 'var(--gold-a45)'};${sel ? 'box-shadow:0 0 0 2px var(--gold) inset;' : ''}">
-        <div style="font-size:16px;color:var(--gold);font-weight:bold;">${b.zuoGua}宅</div>
-        <div style="font-size:10.5px;color:var(--muted);margin-top:2px;">坐${zuoDir}朝${xiangDir}</div>
-        <div style="font-size:9.5px;color:var(--gold-dim);margin-top:3px;opacity:.8;">扇形数诀</div>
-      </div>`;
-    }
-    const p = palaceOf(gong);
-    const ji = p.info.ji;
-    const hc = ji === '吉' ? 'var(--luck-ji)' : 'var(--luck-xiong)';
-    const bg = ji === '吉' ? 'var(--ji-bg)' : 'var(--xiong-bg)';
-    const bd = ji === '吉' ? 'var(--ji-a40)' : 'var(--xiong-a40)';
-    const sel = gong === bzSelGong;
-    return `<div class="bzc" data-gong="${gong}" style="background:${bg};border-color:${sel ? 'var(--gold)' : bd};${sel ? 'box-shadow:0 0 0 2px var(--gold) inset;' : ''}">
-      <div style="font-size:11px;color:var(--muted);">${gong}${p.dir}</div>
-      <div style="font-size:15px;font-weight:bold;color:${hc};margin-top:1px;">${p.info.name}</div>
-      <div style="font-size:9.5px;color:${hc};opacity:.85;margin-top:1px;">${ji} · ${elemDesc(p.info)}</div>
-    </div>`;
-  }).join('');
-
-  let detail = '';
-  if (bzSelGong === '中') {
-    detail = `<div class="bzc-d">
-      <b style="color:var(--gold);font-size:14px;">大游年歌诀<span style="font-size:11px;color:var(--muted);font-weight:normal;margin-left:6px;">${b.zuoGua}宅</span></b>
-      <div style="font-size:11px;color:var(--muted);margin-top:3px;">以坐山为伏位顺时针布八星 · 《八宅明镜》</div>
-      <div style="margin-top:8px;padding:9px 11px;border-left:3px solid var(--gold);background:var(--gold-a07);color:var(--gold);line-height:2;letter-spacing:.5px;font-size:12.5px;">${DAYOUNIAN_SONG}</div>
-    </div>`;
-  } else if (bzSelGong) {
-    const p = palaceOf(bzSelGong);
-    const d = getBazhaiDetail(p.info.name);
-    const hc = d.luck === '吉' ? 'var(--luck-ji)' : 'var(--luck-xiong)';
-    detail = `<div class="bzc-d">
-      <b style="font-size:15px;color:${hc};">${p.info.name}<span style="font-size:11px;color:var(--muted);font-weight:normal;margin-left:6px;">${bzSelGong}宫·${p.dir}</span></b>
-      <div style="font-size:11px;color:var(--muted);margin-top:3px;">五行${d.elem} · ${d.beidou}星 · ${d.nature} · <b style="color:${hc}">${d.luck}</b></div>
-      <div style="margin-top:6px;">${d.desc}</div>
-      <div style="margin-top:6px;"><b style="color:var(--luck-ji);">宜　</b>${d.suit}</div>
-      <div style="margin-top:3px;"><b style="color:var(--luck-xiong);">忌　</b>${d.avoid}</div>
-      <div style="margin-top:3px;"><b style="color:var(--gold);">解　</b>${d.resolve}</div>
-      <div style="margin-top:8px;padding:8px 10px;border-left:3px solid var(--gold);background:var(--gold-a07);color:var(--gold);line-height:1.8;">「${d.classic}」<div style="font-size:10px;color:var(--muted2);margin-top:3px;">——《八宅明镜》（通行传本）</div></div>
-    </div>`;
+const bazhaiToggle = togWrap.querySelectorAll('input')[LAYER_DEFS.findIndex(d => d.key === '八宅')];
+const bazhaiPanel = installBazhaiPanel($('bazhaiGridPanel'), {
+  onSelect: gong => {
+    selectBazhai(gong);
+    showBazhaiDetail();
+  },
+  onRoom: index => {
+    selectBazhai(null, index);
+    showBazhaiDetail();
+  },
+});
+function selectBazhai(gong, index = null) {
+  bzSelGong = gong;
+  finding = null;
+  ed.selected = index == null ? null : ed.objects.filter(o => ROOM_TYPES[o.type])[index];
+  stage.render();
+  report();
+}
+function showBazhaiDetail() {
+  const panel = $('bazhaiGridPanel');
+  if (matchMedia('(max-width:880px)').matches) {
+    const detail = panel.querySelector('.bz-section');
+    if (detail || !matchMedia('(max-height:540px)').matches)
+      (detail || panel).scrollIntoView({ block: 'start' });
   } else {
-    detail = `<div style="font-size:10.5px;color:var(--muted2);text-align:center;padding:9px 0 2px;line-height:1.6;">点任一方位看星曜宜忌 · 点中宫看大游年歌诀</div>`;
+    panel.parentElement.scrollTop = 0;
   }
-
-  panel.innerHTML = `<style>
-.bzc-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;}
-.bzc{min-height:64px;padding:6px 3px;border:1px solid;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;text-align:center;line-height:1.25;transition:filter .15s;}
-.bzc:hover{filter:brightness(1.18);}
-.bzc-d{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;line-height:1.8;color:var(--text);}
-</style>
-    <div style="display:flex;justify-content:space-between;align-items:baseline;">
-      <b style="color:var(--gold);">八宅吉凶</b>
-      <span style="font-size:11px;color:var(--muted);">${b.zuoGua}宅 · 坐${zuoDir}朝${xiangDir}</span>
-    </div>
-    <div style="font-size:10.5px;color:var(--muted2);margin:5px 0 9px;line-height:1.6;">以住宅朝向定坐山，按大游年布八星：生气/天医/延年/伏位=四吉（绿），绝命/五鬼/六煞/祸害=四凶（红）。</div>
-    <div class="bzc-grid">${cells}</div>
-    ${detail}`;
-  panel.querySelectorAll('.bzc[data-gong]').forEach((el) => {
-    el.addEventListener('click', () => renderBazhaiGrid(el.dataset.gong));
+}
+function syncBazhaiControls() {
+  const visible = bazhaiLayer.visible;
+  const analyzing = !!bzSelGong || selectedRoomIndex() != null;
+  $('bzVisible').textContent = visible ? '隐藏八宅' : '显示八宅';
+  $('bzSimple').setAttribute('aria-pressed', visible && !fullPlate && !analyzing);
+  $('bzAnalyze').setAttribute('aria-pressed', visible && !fullPlate && analyzing);
+  $('full').setAttribute('aria-pressed', visible && fullPlate);
+  $('hint').textContent = visible ? '点选方位或房间' : '点击房间或家具查看分析';
+}
+function renderBazhaiGrid() {
+  if (mode !== 'report' || !data.bazhai) return;
+  syncBazhaiControls();
+  if (!bazhaiLayer.visible) return;
+  bazhaiPanel.update({
+    pan: data.bazhai, selected: bzSelGong, selectedRoom: selectedRoomIndex(),
+    rooms: rooms.map(r => ({name: title(r), coverage: r.coverage})),
   });
 }
+function showBazhaiMode(full, analyze = false) {
+  const changed = fullPlate !== full;
+  fullPlate = full;
+  if (!bazhaiLayer.visible) bazhaiToggle.click();
+  else if (changed) {
+    fit(stage.viewAdjusted);
+    saveKanyuState();
+  }
+  if (analyze) {
+    if (selectedRoomIndex() == null) selectBazhai(bzSelGong || data.bazhai.doorGua || data.bazhai.zuoGua);
+    else renderBazhaiGrid();
+    showBazhaiDetail();
+  } else {
+    selectBazhai(null);
+    showBazhaiDetail();
+  }
+}
+$('bzVisible').onclick = () => bazhaiToggle.click();
+$('bzSimple').onclick = () => showBazhaiMode(false);
+$('bzAnalyze').onclick = () => showBazhaiMode(false, true);
+$('full').onclick = () => showBazhaiMode(true);
 
 // ── A-4c 右侧栏「九星飞布」九宫全盘卡：勾「九星」图层标签出现，点宫格出飞星详情 ──
 let jxSelGong = null; // 当前选中宫（null=仅全盘概览）
@@ -1076,7 +1087,7 @@ function currentState() {
     mode,
     layers: [...togWrap.querySelectorAll('input')].map((i) => i.checked),
     alpha: $('alpha').value,
-    full: $('full').checked,
+    full: fullPlate,
     tracing: ed.tracing,
     opacity: String(ed.tracing.opacity),
   };
@@ -1108,6 +1119,7 @@ function read(key) {
   }
 }
 function openPlan(id, reset = false) {
+  bzSelGong = null;
   ready = false;
   const entry = refreshPlans(id);
   endIndex=0;
@@ -1129,7 +1141,7 @@ function openPlan(id, reset = false) {
   $('rotSlider').value = state.rotation || 0;
   $('sizeSlider').value = state.size || 1;
   $('alpha').value = state.alpha || 0.65;
-  $('full').checked = !!state.full;
+  fullPlate = !!state.full;
   flowYear = state.flowYear && Math.abs(state.flowYear - year) <= 10 ? state.flowYear : year;
   baguaRot = state.baguaRot || 0;
   $('baguaRotSlider').value = baguaRot;
@@ -1261,6 +1273,7 @@ function draftControls() {
   }
 }
 function setMode(next) {
+  bzSelGong = null;
   finding = null;
   stage.onDraw.cancel();
   mode = next;
@@ -1453,6 +1466,7 @@ function breakdown(j) {
 }
 
 function selectItem(item) {
+  bzSelGong = null;
   finding = null;
   ed.selected = item;
   if (mode === 'edit') {
@@ -1466,9 +1480,11 @@ function selectItem(item) {
   target?.scrollIntoView({ block: 'nearest' });
 }
 function report() {
+  renderBazhaiGrid();
   if (mode === 'report')
     renderLayout($('layoutPanel'), data.layout, finding, (row) => {
       ed.selected = null;
+      bzSelGong = null;
       finding = row;
       if (row) fit();
       stage.render();
@@ -1528,6 +1544,7 @@ function report() {
       (b) =>
         (b.onclick = () => {
           const o = objects[+b.dataset.i];
+          bzSelGong = null;
           finding = null;
           if (o.type === 'unassigned') {
             if (mode !== 'edit') setMode('edit');
@@ -1600,7 +1617,6 @@ function rerender() {
   renderInfoPanel();
   renderDescPanels();
   renderCompass();
-  renderBazhaiGrid();
   renderJiuxingGrid();
   properties();
   report();
@@ -1830,7 +1846,11 @@ $('fit').onclick = () => { if (!ed.busy()) fit(); };
 $('plus').onclick = () => zoom(stage.scale * 1.15);
 $('minus').onclick = () => zoom(stage.scale / 1.15);
 $('expand').onclick = () => wrap.classList.toggle('expanded');
-for (const id of ['rotSlider', 'sizeSlider', 'doorSlider', 'full', 'alpha'])
+$('sizeSlider').oninput = () => {
+  rerender();
+  if (mode === 'report') fit(stage.viewAdjusted);
+};
+for (const id of ['rotSlider', 'doorSlider', 'alpha'])
   $(id).oninput = rerender;
 $('yearInput').onchange = (e) => {
   e.target.value = Math.min(2223, Math.max(1864, Math.round(+e.target.value || 2010)));
@@ -1851,6 +1871,10 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ed.measurement && !conflict.open) {setTool('select');return;}
   if (conflict.open || $('planDialog').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'Escape') {
+    if (mode === 'report' && (bzSelGong || ed.selected)) {
+      selectBazhai(null);
+      return;
+    }
     if (ed.busy() || ed.anchor) {
       stage.onDraw.cancel();
       setTool('select');
@@ -1903,9 +1927,17 @@ window.addEventListener('keydown', (e) => {
 });
 $('stage').onclick = (e) => {
   if (stage._didDrag || mode !== 'report') return;
+  const { x, y } = stage.screenToDisk(e.clientX, e.clientY);
+  const radius = layerSize / 2;
+  const distance = Math.hypot(x, y);
+  const gong = !bazhaiLayer.visible ? null : fullPlate
+    ? (distance < radius + 42 ? posToGong(x, y, innerR) : null)
+    : ringHit(x, y, radius, stage.scale * stage.plateScale);
+  if (gong && !fullPlate && distance > radius) return bazhaiPanel.select(gong);
   const p = stage.screenToRotateLayer(e.clientX, e.clientY);
   finding = null;
   ed.selected = pick(ed.objects, { x: p.x + ed.center.x, y: p.y + ed.center.y }, 1);
+  if (ed.selected && ROOM_TYPES[ed.selected.type]) bzSelGong = null;
   if (isItem(ed.selected)) {
     selectItem(ed.selected);
     return;
@@ -1919,17 +1951,14 @@ $('stage').onclick = (e) => {
   if (ed.selected && ROOM_TYPES[ed.selected.type]) {
     stage.render();
     report();
+    if (bazhaiLayer.visible && rooms[selectedRoomIndex()]?.coverage.length) return showBazhaiDetail();
     ($('list').querySelector('.coverage') || $('list').querySelector('.active'))?.scrollIntoView({
       block: 'nearest',
     });
     return;
   }
-  const { x, y } = stage.screenToDisk(e.clientX, e.clientY);
-  if (stage.layers.find((l) => l.name === '八宅').visible && Math.hypot(x, y) < layerSize / 2 + 42) {
-    $('grids').open = true;
-    renderBazhaiGrid(posToGong(x, y, innerR));
-    $('grids').scrollIntoView({ block: 'nearest' });
-  }
+  if (gong) return bazhaiPanel.select(gong);
+  bzSelGong = null;
   stage.render();
   report();
 };

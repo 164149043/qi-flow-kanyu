@@ -6,6 +6,8 @@ import { isItem, overlaps } from './furniture.js';
 import { order, inside } from './geometry.js';
 import { edges, title, roomRings, openingFootprint, openingSpan } from './model.js';
 import { ROOM_TYPES } from '../core/fengshui/geju.js';
+import { paintBazhaiRing } from './bazhai-ring.js';
+export { ringHit } from './bazhai-ring.js';
 const ink = '#304542',
   green = '#157862',
   gold = '#a26b33';
@@ -404,14 +406,15 @@ export function paintPlan(c, objects, selected, rotation, editing, opacity, scal
   }
   if (interactive) paintHandles(c, selected, objects, scale, hover);
 }
-export function paintRing(c, bazhai, r, analysis, scale) {
+export function paintRing(c, bazhai, r, analysis, scale, options = {}) {
+  if (analysis) return paintBazhaiRing(c, bazhai, r, scale, options);
+  // 定向校准时只看方位，沿用原来的刻度和标签位置。
   for (let i = 0; i < 8; i++) {
     const a = ((i - 2) * Math.PI) / 4,
       p = bazhai.palaces.find((p) => p.gong === '坎艮震巽离坤兑乾'[i]);
-    const color = analysis ? (p.info.ji === '吉' ? green : '#ad5742') : ink;
     c.beginPath();
     c.arc(0, 0, r, a - Math.PI / 8 + 0.006, a + Math.PI / 8 - 0.006);
-    c.strokeStyle = color;
+    c.strokeStyle = ink;
     c.lineWidth = 2;
     c.stroke();
     c.save();
@@ -426,7 +429,7 @@ export function paintRing(c, bazhai, r, analysis, scale) {
     const size = Math.max(15, Math.min(26, 11 / scale));
     c.fillStyle = '#f6f6f1';
     c.fillRect(x - size * 2.6, y - size * 0.72, size * 5.2, size * 1.44);
-    text(c, analysis ? p.dir + ' · ' + p.info.name : p.dir, x, y, size, color);
+    text(c, p.dir, x, y, size, ink);
   }
   c.beginPath();
   c.arc(0, 0, r * 0.32, 0, Math.PI * 2);
