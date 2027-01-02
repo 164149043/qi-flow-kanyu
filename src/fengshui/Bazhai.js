@@ -42,49 +42,7 @@ export function bazhaiCompute(doorFacing) {
   const sectors = WIND8.map((dir, i) => {
     const p = pan.palaces.find((q) => q.dir === dir);
     const skin = STAR_SKIN[p.info.name];
-    return { bearing: DIR8_B[i], name: p.info.name, ji: skin.ji, col: skin.col, desc: skin.desc, source: skin.source };
+    return { gong: p.gong, dir, bearing: DIR8_B[i], name: p.info.name, ji: skin.ji, col: skin.col, desc: skin.desc, source: skin.source };
   });
   return { facing, sitting, sitIdx, zhaiName: ZHAI_NAME[sitIdx], zuoGua: pan.zuoGua, xiangGua: pan.xiangGua, sectors };
-}
-
-// 在 canvas 上画 8 扇区吉凶色块 + 星名（对照原站 drawBazhai）
-// ctx: 2d context; W/H/HSCALE: 网格与缩放; doorFacing: 门朝向
-export function drawBazhai(ctx, W, H, HSCALE, doorFacing) {
-  const cx = (W / 2) * HSCALE, cy = (H / 2) * HSCALE;
-  const R = Math.min(W, H) * HSCALE * 0.46;
-  const bz = bazhaiCompute(doorFacing);
-  ctx.clearRect(0, 0, W * HSCALE, H * HSCALE);
-  for (let di = 0; di < 8; di++) {
-    const sec = bz.sectors[di];
-    const a0 = DIR8_B[di] - 22.5, a1 = DIR8_B[di] + 22.5;
-    // 扇形
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    for (let aa = a0; aa <= a1; aa += 3) {
-      const dd = bearingToDir(aa);
-      ctx.lineTo(cx + dd.x * R, cy + dd.z * R);
-    }
-    ctx.closePath();
-    const alpha = sec.ji > 0 ? 0.24 + sec.ji * 0.03 : 0.30 - sec.ji * 0.03;
-    ctx.fillStyle = `rgba(${sec.col[0]},${sec.col[1]},${sec.col[2]},${alpha})`;
-    ctx.fill();
-    ctx.strokeStyle = `rgb(${sec.col[0]},${sec.col[1]},${sec.col[2]})`;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    // 星名 + 吉凶（加大 + 深色描边，明显）
-    const mid = bearingToDir(DIR8_B[di]);
-    const tx = cx + mid.x * R * 0.66, ty = cy + mid.z * R * 0.66;
-    ctx.font = 'bold 22px Microsoft YaHei';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(8,10,16,.95)'; ctx.lineWidth = 5;
-    ctx.strokeText(sec.name, tx, ty);
-    ctx.fillStyle = `rgb(${sec.col[0]},${sec.col[1]},${sec.col[2]})`;
-    ctx.fillText(sec.name, tx, ty);
-    ctx.font = 'bold 13px Microsoft YaHei';
-    ctx.strokeStyle = 'rgba(8,10,16,.9)'; ctx.lineWidth = 4;
-    ctx.strokeText(sec.ji > 0 ? '吉' : '凶', tx, ty + 16);
-    ctx.fillStyle = '#cfe0f5';
-    ctx.fillText(sec.ji > 0 ? '吉' : '凶', tx, ty + 16);
-  }
-  return bz;
 }

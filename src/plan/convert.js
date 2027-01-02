@@ -1,5 +1,7 @@
 import { floorView } from './floors.js';
 import { ROOM_TYPES } from '../kanyu/core/fengshui/geju.js';
+import { roomRings } from '../kanyu/editor/model.js';
+import { layerSize } from '../kanyu/editor/plans.js';
 import {
   edges,
   freeEnds,
@@ -160,12 +162,17 @@ export function convertPlan(record, { W, H, cell }) {
       if (isItem(o) && o.width > 0 && o.depth > 0)
         items.push({ type: o.type, i, j, width: o.width / units, depth: o.depth / units, angle });
       if ((o.w || o.rings) && (Object.hasOwn(ROOM_TYPES, o.type) || o.type === 'unassigned')) {
-        rooms.push({ type: o.type, name: ROOM_TYPES[o.type]?.name || '待定', i, j });
+        // 保留相对模拟中心的米制轮廓（含内孔），调整图上朝向时可重新计算各宫面积。
+        const rings = roomRings(o).map((ring) =>
+          ring.map(([x, y]) => [(x - cx) / units, (y - cy) / units]),
+        );
+        rooms.push({ type: o.type, name: ROOM_TYPES[o.type]?.name || '待定', i, j, rings });
       }
     }
   }
   if (skipped.length) warnings.push(skipped.length + ' 处门窗已跳过。');
   // 同一房间可以包含多个虚拟分区。按模拟网格的实际连通域判断围合，不靠房间标注推断。
+  const entry = objects.find(o => o.type === 'entry');
   const enclosedCount = roomRegions(solid, W, H).length;
   const looseEnds = freeEnds(objects).map(({ x, y, uid }) => {
     const [i, j] = point(x, y);
@@ -193,6 +200,8 @@ export function convertPlan(record, { W, H, cell }) {
       enclosedCount,
       looseEndCount: looseEnds.length,
       skippedCount: skipped.length,
+      bazhaiEntry: entry ? [(entry.x - cx) / units, (entry.y - cy) / units] : null,
+      bazhaiRadius: (layerSize * 0.16 * (state.size || 1)) / units,
       rooms,
       items,
       dragEnabled: items.length > 0,

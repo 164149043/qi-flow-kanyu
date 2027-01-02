@@ -19,7 +19,8 @@ import LAYOUT_JSON from './scene/default-layout.json';   // 自定义默认布�
 import { PlanEditor } from './ui/PlanEditor.js';
 import { VolumetricFlow } from './core/VolumetricFlow.js';
 import { ELEMENT_PROPS } from './fengshui/Wuxing.js';
-import { drawBazhai, ZHAI_NAME, BAZHAI_STARS, bazhaiCompute } from './fengshui/Bazhai.js';
+import { BazhaiLayer } from './ui/BazhaiLayer.js';
+import { ZHAI_NAME, BAZHAI_STARS, bazhaiCompute } from './fengshui/Bazhai.js';
 import { CompassInstrument } from './ui/CompassInstrument.js';
 import { DataPanel } from './ui/DataPanel.js';
 import { drawJiuxing, buildPalaceDrain, JIUXING_STARS, yearCenterStar, flyStars, palaceDir, palaceInfluenceText } from './fengshui/Jiuxing.js';
@@ -32,11 +33,9 @@ const W = 150, H = 100, HSCALE = 4;
 const SW = W + 2;
 const CELL = 0.20;
 
-// ===== 悬浮层高度（米）——2026-08-18 悬浮式九宫盘/八宅标签，按需直接改这三个值 =====
+// ===== 九宫盘与悬浮标签 =====
 const PALACE_DISC_H = 0.032;                          // ① 九宫贴地能量盘离地高（原站同款）
 const PALACE_LABEL_H = { center: 0.95, side: 0.72 };  // ② 九宫悬浮标签高（中宫/八宫，原站同款）
-const BAZHAI_LABEL_H = 1.35;                          // ③ 八宅悬浮标签高（八宅扇区上空）
-const BAZHAI_PLANE_OPACITY = 0.6;                     // ④ 八宅地板扇区整体半透明（材质级；扇区色块纹理自身 alpha 0.24-0.33，有效≈0.14-0.20）
 const LABEL_RES = 2;                                  // ⑤ 悬浮标签 canvas 分辨率倍率：256×104 基准 → 512×208（字号/线宽同比，防放大发糊，PDF 截图留余量）
 const LABEL_SCALE = { w: 2.20, h: 0.90 };             // ⑥ 悬浮标签 Sprite 视觉尺寸（米）：原 1.46×0.59 累计 ×1.5（2026-09-18 二次放大）
 let palaceScale = 1, bazhaiScale = 1;                 // 盘式缩放（左栏滑块驱动）：palaceScale=九宫分野范围 0.4~1（收向域中心套住户型）；bazhaiScale=八宅扇区半径 0.5~2。高度恒不受影响
@@ -676,10 +675,10 @@ const syncWindSliders = () => {
   if (document.activeElement !== s) { s.value = windSpd; windSliders.querySelector('#envSpdVal').textContent = windSpd; }
 };
 function redrawBazhai() {
-  const bz = drawBazhai(bazhaiCanvas.getContext('2d'), W, H, HSCALE, doorFacing);
-  bazhaiTex.needsUpdate = true;
-  if (typeof compass !== 'undefined') compass.updateBazhai(doorFacing, bz);
-  if (bazhaiOn) { buildBazhaiLabels(); hint.innerHTML = `${ICO.bazhai} 门向 <b style="color:#c77800">${dirName(doorFacing)}</b> · ${bz.zhaiName}`; }
+  const bz = bazhaiCompute(doorFacing);
+  compass.updateBazhai(doorFacing, bz);
+  bazhaiLayer.show(bz.sectors, bazhaiScale, planOffset);
+  hint.innerHTML = `${ICO.bazhai} 宅向 <b style="color:#c77800">${dirName(doorFacing)}</b> · ${bz.zhaiName}`;
 }
 
 // 九星参数与图层显示分别管理
@@ -811,10 +810,9 @@ function setPlanOffset(deg, persist = true) {
   const rad = planOffset * Math.PI / 180;
   updateBearing();
   if(drainToggle.checked)sendPalaceDrain();
-  if (typeof bazhaiPlane !== 'undefined') bazhaiPlane.rotation.z = rad;
+  dataPanel.setBazhaiOffset(planOffset);
   if (typeof jiuxingPlane !== 'undefined') jiuxingPlane.rotation.z = rad;
   palaceFloatGroup.rotation.y = rad;
-  bazhaiFloatGroup.rotation.y = rad;
   // ② 环境风重发（sendWind 内做 地理→网格 换算）+ ③ 采光太阳方位换算
   sendWind();
   worker.postMessage({ type: 'setPlanOffset', deg: planOffset });
@@ -859,12 +857,12 @@ pauseBtn.onclick = () => {
 // 罗盘显隐开关（默认隐藏——不挡视线；门向/风向指针与盘面滚轮调参需要时再开）
 const compassBtn = document.createElement('button');
 compassBtn.innerHTML = ico(ICO.bazhai, '罗盘');
-compassBtn.title = '悬浮堪舆罗盘：拖动门向和风向指针（默认隐藏防挡视线）';
+compassBtn.title = '悬浮堪舆罗盘：拖动宅向和风向指针（默认隐藏防挡视线）';
 compassBtn.onclick = () => {
   const show = !compass.group.visible;
   compass.group.visible = show;
   compassBtn.classList.toggle('active', show);
-  hint.innerHTML = show ? '罗盘已显示：拖赤金指针=门向 · 沧浪指针=环境风向' : '罗盘已隐藏';
+  hint.innerHTML = show ? '罗盘已显示：拖赤金指针=宅向 · 沧浪指针=环境风向' : '罗盘已隐藏';
 };
 
 // 俯视/复位视角（旋转飞了一键回家）：视图组（桌面）+ m-toolbar（移动）双按钮同步
@@ -903,7 +901,10 @@ const clickModeBtn = (m) => { modeSeg.querySelectorAll('button')[{ energy: 0, sp
 
 // 每种模式单独取帧，封面使用当前模式，后续只放未展示的快照。
 async function captureShots() {
-  const snap = () => { scene3d.render(); return scene3d.renderer.domElement.toDataURL('image/png'); };
+  const snap = () => {
+    scene3d.render();
+    return bazhaiLayer.snapshot(scene3d.renderer.domElement).toDataURL('image/png');
+  };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const orig = mode;
   const caps = { origMode:orig, extras:[] };
@@ -1001,7 +1002,7 @@ const buildReport = (caps, st) => {
     <section class="sec">
       <h1>炁流 · 场模拟分析报告</h1>
       <div class="rp-meta">${t.getFullYear()} 年 ${t.getMonth() + 1} 月 ${t.getDate()} 日 ${pad(t.getHours())}:${pad(t.getMinutes())}
-        · ${bz.zhaiName} · 门朝${dirName(doorFacing)} · 流年 ${jiuxingYear} ${JIUXING_STARS[center].name}入中
+        · ${bz.zhaiName} · 宅向${dirName(doorFacing)} · 流年 ${jiuxingYear} ${JIUXING_STARS[center].name}入中
         · ${envWindOn?'环境风'+dirName(curWindDir)+' '+windSpd+' m/s':'环境风关闭'}</div>
       <img class="rp-shot" src="${caps.curModeShot}" alt="当前模式快照">
       <div class="rp-cap">当前模式：${MODE_LABEL[caps.origMode]}</div>
@@ -1189,6 +1190,7 @@ function loadPlan(plan) {
     restampMasks(true);
     sharedSource=plan.sharedSource??null;
     shared.update(sharedSource);
+    setBazhaiSource(sharedSource);
     refreshRooms();
     // 盘式缩放（滑块 UI + 场景）
     palaceScale = plan.palaceScale ?? 1; bazhaiScale = plan.bazhaiScale ?? 1;
@@ -1277,36 +1279,40 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') planDD.ope
 let bazhaiOn = false;
 const bazhaiBtn = document.createElement('button');
 bazhaiBtn.innerHTML = ico(ICO.bazhai, '八宅');
-bazhaiBtn.title = '八宅方位叠加：地板扇区 + 八方悬浮吉凶标签';
+bazhaiBtn.title = '八宅方位 · 点击外圈星名查看所在宫位';
+bazhaiBtn.setAttribute('aria-pressed', 'false');
 bazhaiBtn.onclick = () => {
   bazhaiOn = !bazhaiOn;
   bazhaiBtn.classList.toggle('active', bazhaiOn);
-  bazhaiPlane.visible = bazhaiOn;
-  bazhaiFloatGroup.visible = bazhaiOn;
+  bazhaiBtn.setAttribute('aria-pressed', String(bazhaiOn));
   compass.setBazhaiVisible(bazhaiOn);
+  dataPanel.setBazhaiVisible(bazhaiOn);
   if (bazhaiOn) redrawBazhai();
-  else hint.innerHTML = HINT_DEFAULT;
+  else {
+    bazhaiLayer.hide();
+    hint.innerHTML = HINT_DEFAULT;
+  }
 };
 // 八宅宅卦按钮（一键选坐向）：sitIdx 0..7，坐山=sitIdx*45，门朝=(坐山+180)%360
 ['坎', '艮', '震', '巽', '离', '坤', '兑', '乾'].forEach((zan, idx) => {
   const zb = document.createElement('button');
   zb.className = 'zb';
   zb.textContent = zan;
-  zb.title = ZHAI_NAME[idx] + ' · 门朝' + dirName((idx * 45 + 180) % 360);
+  zb.title = ZHAI_NAME[idx] + ' · 宅向' + dirName((idx * 45 + 180) % 360);
   zb.onclick = () => setDoorFacing((idx * 45 + 180) % 360);
   zhaiWrap.appendChild(zb);
 });
 layers.appendChild(bazhaiBtn);
-// 八宅/九星可折叠图例：色点=地板扇区同色，悬停看星义
+// 八宅/九星可折叠图例，悬停看星义
 const lgChip = (s) => `<span class="lg-chip" title="${s.yi ? `${s.desc}\n宜：${s.yi}\n忌：${s.avoid}\n化解：${s.solve}\n据 ${s.source}` : `${s.desc}\n据 ${s.source}`}"><i class="lg-dot" style="background:rgb(${s.col.join(',')})"></i>${s.name}${s.wuxing ? '·' + s.wuxing : ''}</span>`;
 const zhaiLegend = document.createElement('details');
 zhaiLegend.className = 'ctrl-legend';
 zhaiLegend.innerHTML = `<summary>方位吉凶图例</summary><div>${BAZHAI_STARS.map(lgChip).join('')}</div>`;
 zhaiWrap.appendChild(zhaiLegend);
-// 扇区缩放滑块（地板扇面 + 悬浮标签同步缩放；高度不受影响）
+// 调整八宅外圈半径，文字保持正向和可读大小。
 const bzScaleRow = document.createElement('label');
 bzScaleRow.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;color:#555;width:100%;margin-top:4px';
-bzScaleRow.innerHTML = `盘式大小<input type="range" min="0.5" max="2" step="0.1" value="1" style="flex:1"><b id="bzScaleVal" style="min-width:38px;color:#c77800">×1.0</b>`;
+bzScaleRow.innerHTML = `外圈大小<input type="range" min="0.5" max="2" step="0.1" value="1" style="flex:1"><b id="bzScaleVal" style="min-width:38px;color:#c77800">×1.0</b>`;
 bzScaleRow.querySelector('input').oninput = (e) => {
   bazhaiScale = +e.target.value;
   bzScaleRow.querySelector('#bzScaleVal').textContent = '×' + bazhaiScale.toFixed(1);
@@ -1452,6 +1458,7 @@ function syncSourceDisplay(){
 function updateBearing(){
   const angle=planOffset-scene3d.controls.getAzimuthalAngle()*180/Math.PI;
   compassMark.style.setProperty('--bearing',-angle+'deg');
+  if (bazhaiOn) bazhaiLayer.update(bazhaiScale, planOffset);
 }
 ['工具','分析'].forEach((label,i)=>{
   const b=document.createElement('button');
@@ -1489,6 +1496,7 @@ function applyPlan(solidNew, glassNew, doorNew) {
     sharedSource=null;
     shared.update(null);
   }
+  setBazhaiSource(null);
   baseSolid = solidNew;
   if (glassNew) baseGlass = glassNew;
   wallH = 1.95;   // 与门/窗齐平（原 0.85 低墙不挡视线；看室内用俯视/拖拽视角）
@@ -1830,7 +1838,7 @@ function replayFengshui(d) {
       bazhaiScale = d.bazhai.scale;
       const s = bzScaleRow.querySelector('input');
       if (s) { s.value = bazhaiScale; bzScaleRow.querySelector('#bzScaleVal').textContent = '×' + bazhaiScale.toFixed(1); }
-      if (bazhaiPlane.visible) applyBazhaiScale();
+      if (bazhaiOn) applyBazhaiScale();
     }
     if (d.bazhai.on !== bazhaiOn) bazhaiBtn.click();
   }
@@ -1884,19 +1892,6 @@ const qiGroup = new THREE.Group(); scene3d.scene.add(qiGroup);
 const windGroup = new THREE.Group(); scene3d.scene.add(windGroup);
 const lightGroup = new THREE.Group(); scene3d.scene.add(lightGroup);
 
-// 八宅九星叠加层（canvas → 地板纹理，吉凶扇区）
-const bazhaiCanvas = document.createElement('canvas');
-bazhaiCanvas.width = W * HSCALE; bazhaiCanvas.height = H * HSCALE;
-const bazhaiTex = new THREE.CanvasTexture(bazhaiCanvas);
-bazhaiTex.colorSpace = THREE.SRGBColorSpace;   // 画布贴图要标成 sRGB，否则新版把它当线性数据，颜色发白（下面几处同理）
-const bazhaiPlane = new THREE.Mesh(
-  new THREE.PlaneGeometry(scene3d.FW, scene3d.FD),
-  new THREE.MeshBasicMaterial({ map: bazhaiTex, transparent: true, opacity: BAZHAI_PLANE_OPACITY, depthWrite: false })
-);
-bazhaiPlane.rotation.x = -Math.PI / 2;
-bazhaiPlane.position.y = 0.006;
-bazhaiPlane.visible = false;
-scene3d.scene.add(bazhaiPlane);
 // 可交互 3D 堪舆罗盘仪器（签名组件）——吃掉 bazhaiRow/yearRow/windRow 的方位/时间参数
 // 门向指针拖→doorFacing；风向指针拖→curWindDir；滚轮始终缩放
 const setDoorFacing = (deg) => { doorFacing = ((Math.round(deg) % 360) + 360) % 360; if (bazhaiOn) redrawBazhai(); if (typeof dataPanel !== 'undefined') dataPanel.updateFengshui({ doorFacing, year: jiuxingYear }); };
@@ -1931,6 +1926,20 @@ compass.group.visible = false;   // 罗盘默认隐藏（不挡视线）——�
 // 右侧堪舆数据面板（常驻读数层，与罗盘视觉层解耦，五节全展开可折叠）
 const dataPanel = new DataPanel();
 app.append(dataPanel.el);
+const bazhaiLayer = new BazhaiLayer(scene3d, dock, (gong) => {
+  bazhaiLayer.select(gong);
+  if (gong && compact.matches && !dataPanel.el.classList.contains('open')) setDrawer('dp');
+  dataPanel.selectBazhai(gong);
+});
+dataPanel.onToggleBazhai = () => bazhaiBtn.click();
+dataPanel.onBazhaiSelect = (gong, room) => {
+  if ((gong || room) && !bazhaiOn) bazhaiBtn.click();
+  bazhaiLayer.select(gong, room);
+};
+function setBazhaiSource(source) {
+  bazhaiLayer.setSource(source);
+  dataPanel.setBazhaiSource(source, planOffset);
+}
 scene3d.controls.addEventListener('change',updateBearing);
 updateBearing();
 mCtrlBtn.onclick=()=>setDrawer(ctrlPanel.classList.contains('open')?null:'ctrl');
@@ -1973,7 +1982,7 @@ try {
       curWindDir = deg;         // 环境风来向：只设值不调 sendWind（worker 尚在 TDZ）——worker ready 后自动按新值重发
       if (typeof compass !== 'undefined') compass.updateWind(deg);
       syncWindSliders();
-      showToast(`已同步堪舆盘定盘 · 门朝${dirName(deg)}（${deg}°）· 环境风与八宅随盘`);
+      showToast(`已同步堪舆盘定盘 · 宅向${dirName(deg)}（${deg}°）· 环境风与八宅随盘`);
     }
   }
 } catch (e) { console.warn('[kanyu同步] 读取/应用失败:', e); /* 损坏数据当没有 */ }
@@ -1998,10 +2007,6 @@ scene3d.scene.add(jiuxingPlane);
 const palaceFloatGroup = new THREE.Group();
 palaceFloatGroup.visible = false;
 scene3d.scene.add(palaceFloatGroup);
-const bazhaiFloatGroup = new THREE.Group();
-bazhaiFloatGroup.visible = false;
-scene3d.scene.add(bazhaiFloatGroup);
-
 function disposeGroup(grp) {
   while (grp.children.length) {
     const ch = grp.children[0];
@@ -2092,21 +2097,6 @@ function buildPalaceFloats() {
   }
 }
 
-// 八宅悬浮标签（八方扇区中段上空）：方位 + 星名·吉凶
-function buildBazhaiLabels() {
-  disposeGroup(bazhaiFloatGroup);
-  const bz = bazhaiCompute(doorFacing);
-  const R = Math.min(scene3d.FW, scene3d.FD) * 0.30 * bazhaiScale;   // 扇区中段半径 × 缩放
-  for (const s of bz.sectors) {
-    const ang = (s.bearing + 22.5) * Math.PI / 180;
-    const spr = makeLabelSprite(dirName(s.bearing), '#101828', `${s.name} · ${s.ji > 0 ? '吉' : '凶'}`, s.ji > 0 ? '#2a8a3a' : '#c0392b');
-    spr.scale.set(LABEL_SCALE.w * bazhaiScale, LABEL_SCALE.h * bazhaiScale, 1);
-    spr.position.set(Math.sin(ang) * R, BAZHAI_LABEL_H, -Math.cos(ang) * R);
-    spr.userData.bearing = s.bearing;   // 缩放时按方位重算半径
-    bazhaiFloatGroup.add(spr);
-  }
-}
-
 // 分野缩放即时生效（拖滑块只挪宫心位置，不重建纹理——盘片尺寸与高度恒不受影响）
 function applyPalaceScale() {
   palaceFloatGroup.traverse((o) => {
@@ -2128,14 +2118,7 @@ function sendPalaceDrain() {
   worker.postMessage({ type: 'setPalaceDrain', drain }, [drain.buffer]);
 }
 function applyBazhaiScale() {
-  bazhaiPlane.scale.set(bazhaiScale, bazhaiScale, 1);   // 地板扇区平面整体缩（贴图内容随缩）
-  const R = Math.min(scene3d.FW, scene3d.FD) * 0.30 * bazhaiScale;
-  bazhaiFloatGroup.traverse((o) => {
-    if (!o.isSprite) return;
-    o.scale.set(LABEL_SCALE.w * bazhaiScale, LABEL_SCALE.h * bazhaiScale, 1);
-    const ang = (o.userData.bearing + 22.5) * Math.PI / 180;
-    o.position.set(Math.sin(ang) * R, BAZHAI_LABEL_H, -Math.cos(ang) * R);
-  });
+  if (bazhaiOn) bazhaiLayer.update(bazhaiScale, planOffset);
 }
 
 // ===== Worker（流体仍在后台跑）=====
@@ -2200,6 +2183,7 @@ const pickGrid = (e) => {
 };
 
 container.addEventListener('pointerdown', (e) => {
+  if (bazhaiLayer.el.contains(e.target)) return;
   if (e.button !== 0) return;
   if(compact.matches&&app.classList.contains('drawer')){
     setDrawer(null);
@@ -2363,6 +2347,7 @@ function loop(now) {
       const frame={dye:lastDye,u:lastU,v:lastV,curl:lastCurl,solid,SW,W,H};
       if(!paused)dataPanel.updateFluid(frame);
       roomAnalysis.update(frame);
+      dataPanel.updateBazhaiReadings(frame, CELL);
     }
     dpT=now;
   }

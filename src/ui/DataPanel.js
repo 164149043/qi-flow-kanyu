@@ -2,7 +2,11 @@
 // 把引擎层丢弃的场数据（浓度/速度/涡量）+ 纯函数风水算法（八宅/九星/采光）
 // 可视化成实时读数，填 PRODUCT.md 标的"数值化解读"缺口。
 // 浮层铁律：单一半透明面板 + 雾线分节，非 SaaS 卡片堆叠。
-import { bazhaiCompute } from '../fengshui/Bazhai.js';
+import { bazhaiPan, degToGua } from '../kanyu/core/fengshui/bazhai.js';
+import { measure } from '../plan/rooms.js';
+import { posToGong } from '../kanyu/core/fengshui/geju.js';
+import { coverage, inside } from '../kanyu/editor/geometry.js';
+import { installBazhaiPanel } from './BazhaiPanel.js';
 import { yearCenterStar, flyStars, JIUXING_STARS } from '../fengshui/Jiuxing.js';
 import { sunAltitude } from '../fengshui/Solar.js';
 
@@ -15,6 +19,24 @@ const WIND8NAME = ['北', '东北', '东', '东南', '南', '西南', '西', '�
 const dirName = d => WIND8NAME[Math.round(d / 45) % 8];
 const FONT = 'system-ui,"Microsoft YaHei",sans-serif';
 
+// 按堪舆原始边界取格心，包含虚拟隔断并剔除内孔。模拟每帧再排除当前实墙格。
+export function bazhaiRoomCells(rings, W, H, cell) {
+  const cells = [];
+  const x0 = (W + 1) / 2, y0 = (H + 1) / 2;
+  const xs = rings[0].map(([x]) => x / cell + x0);
+  const ys = rings[0].map(([,y]) => y / cell + y0);
+  const startX = Math.max(1, Math.floor(Math.min(...xs)));
+  const endX = Math.min(W, Math.ceil(Math.max(...xs)));
+  const startY = Math.max(1, Math.floor(Math.min(...ys)));
+  const endY = Math.min(H, Math.ceil(Math.max(...ys)));
+  for (let j = startY; j <= endY; j++) {
+    for (let i = startX; i <= endX; i++) {
+      if (inside(rings, { x:(i - x0) * cell, y:(j - y0) * cell })) cells.push(i + (W + 2) * j);
+    }
+  }
+  return cells;
+}
+
 export class DataPanel {
   constructor() {
     this.mode = 'energy';
@@ -24,21 +46,27 @@ export class DataPanel {
     this.windDir = 180; this.windSpd = 0;
     this._buildDOM();
     this._setupCanvases();
-    this._bindRadar();
+    this._bindBazhai();
     this.setMode(this.mode);
   }
 
-  _bindRadar() {
-    this.cvs.radar.onclick = (e) => {
-      if (!this._bz) return;
-      const c = this.cvs.radar, rect = c.getBoundingClientRect();
-      const x = e.clientX - rect.left - c._cssW / 2;
-      const y = e.clientY - rect.top - c._cssH * 0.50;
-      let b = Math.atan2(x, -y) * 180 / Math.PI;   // 北0朝上
-      b = ((b % 360) + 360) % 360;
-      const idx = Math.round(b / 45) % 8;
-      this._showBazhaiDetail(this._bz.sectors[idx], WIND8NAME[idx]);
+  _bindBazhai() {
+    this.bazhai = { pan: null, rooms: [], selected: null, selectedRoom: null, layerVisible: false };
+    const choose = (gong, index) => {
+      this.bazhai = { ...this.bazhai, selected: gong, selectedRoom: index };
+      if (index != null) this.onBazhaiSelect?.(null, this.bazhai.rooms[index]);
+      else this.onBazhaiSelect?.(gong);
+      if (gong || index != null) {
+        const detail = this.bazhaiSection.querySelector('.bz-section');
+        if (detail && matchMedia('(max-width: 960px)').matches) detail.scrollIntoView({ block: 'start' });
+        else detail?.scrollIntoView({ block: 'nearest' });
+      }
     };
+    this.bazhaiPanel = installBazhaiPanel(this.bazhaiSection.querySelector('[data-k="bazhai"]'), {
+      onToggle: () => this.onToggleBazhai?.(),
+      onSelect: (gong) => choose(gong, null),
+      onRoom: (index) => choose(null, index),
+    });
   }
 
   _buildDOM() {
@@ -58,13 +86,13 @@ export class DataPanel {
         <canvas class="dp-cv" data-k="light" style="width:224px;height:84px"></canvas>
         <div class="dp-sub">太阳高度变化 · 不含室内遮挡</div>
       </details>
-      <details class="dp-sec" open><summary>八宅方位</summary>
-        <canvas class="dp-cv" data-k="radar" style="width:224px;height:126px"></canvas>
-        <div class="dp-sub" data-k="radarSub">--</div>
-        <div class="dp-detail" data-k="bzDetail">点雷达方位查看八宅吉凶</div>
+      <details class="dp-sec dp-bazhai" open><summary>八宅方位</summary>
+        <div data-k="bazhai"></div>
+        <div class="dp-sub" data-k="bazhaiNote">从堪舆载入房间后可查看面积占比</div>
       </details>
       <details class="dp-sec" open><summary>九宫飞星</summary>
         <div class="dp-grid" data-k="grid"></div>
+        <div class="dp-sub" data-k="starSub"></div>
         <div class="dp-detail" data-k="detail">点宫格查看宜忌</div>
       </details>`;
     document.body.appendChild(el);
@@ -73,14 +101,15 @@ export class DataPanel {
     el.querySelectorAll('canvas.dp-cv').forEach(c => { this.cvs[c.dataset.k] = c; });
     this.sub = {
       ringSub: el.querySelector('[data-k="ringSub"]'),
-      radarSub: el.querySelector('[data-k="radarSub"]'),
+      starSub: el.querySelector('[data-k="starSub"]'),
+      bazhaiNote: el.querySelector('[data-k="bazhaiNote"]'),
     };
     this.note=el.querySelector('.metric-note');
     this.ringCap = el.querySelector('[data-k="ringCap"]');
     this.windCap = el.querySelector('[data-k="windCap"]');
     this.gridEl = el.querySelector('[data-k="grid"]');
     this.detailEl = el.querySelector('[data-k="detail"]');
-    this.bzDetailEl = el.querySelector('[data-k="bzDetail"]');
+    this.bazhaiSection = el.querySelector('.dp-bazhai');
   }
 
   _setupCanvases() {
@@ -104,6 +133,7 @@ export class DataPanel {
   // ===== 模式切换：只切环形表盘含义与小标，其余节与模式无关全显 =====
   setMode(m) {
     this.mode = m;
+    this.bazhaiPanel.updateMetrics(null);
     this.metricEMA=.0001;
     this.el.querySelector('#metric-title').textContent={energy:'炁流概况',speed:'风场概况',light:'采光概况'}[m];
     this.el.querySelector('.sun-graph').open=m==='light';
@@ -242,65 +272,86 @@ export class DataPanel {
     ctx.fillStyle = '#4aa8ff'; ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, Math.PI * 2); ctx.fill();
   }
 
-  // ===== 八宅方位雷达 + 九宫飞星（纯函数，门向/流年变化时调一次；与八宅九星开关解耦）=====
+  // 坐向决定星名，图上朝向决定房间落宫。两者都与流体模拟的实时读数独立。
   updateFengshui({ doorFacing, year }) {
-    const bz = bazhaiCompute(doorFacing);
-    this._drawRadar(bz);
+    this.bazhai = { ...this.bazhai, pan: { ...bazhaiPan(degToGua(doorFacing)), doorGua: this.bazhai.doorGua } };
+    this.bazhaiPanel.update(this.bazhai);
     this._drawGrid(year);
-    const cs = JIUXING_STARS[yearCenterStar(year)];
-    this.sub.radarSub.textContent = `${bz.zhaiName} · ${year} ${cs.name}入中`;
   }
 
-  _drawRadar(bz) {
-    this._bz = bz;
-    const ctx = this.ctx.radar, c = this.cvs.radar, W = c._cssW, H = c._cssH;
-    ctx.clearRect(0, 0, W, H);
-    const cx = W / 2, cy = H * 0.50, Rmax = Math.min(W, H) * 0.32;
-    // 8 径向轴 + 2 参考环（雾线）
-    ctx.strokeStyle = '#c8ccd4'; ctx.lineWidth = 0.8;
-    for (let i = 0; i < 8; i++) {
-      const rad = (i * 45) * Math.PI / 180;
-      ctx.beginPath(); ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Rmax * Math.sin(rad), cy - Rmax * Math.cos(rad)); ctx.stroke();
+  setBazhaiVisible(visible) {
+    this.bazhai = { ...this.bazhai, layerVisible: visible };
+    if (!visible) this.selectBazhai(null);
+    else this.bazhaiPanel.update(this.bazhai);
+  }
+
+  setBazhaiSource(source, planOffset = 0) {
+    this.bazhaiSource = source;
+    this.bazhai = { ...this.bazhai, selected: null, selectedRoom: null };
+    this.setBazhaiOffset(planOffset);
+  }
+
+  setBazhaiOffset(planOffset) {
+    const { rooms, bazhaiRadius, bazhaiEntry } = this.bazhaiSource ?? {};
+    const angle = planOffset * Math.PI / 180;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const nextRooms = [];
+    let doorGua = null;
+    if (bazhaiEntry && bazhaiRadius > 0) {
+      const [x, y] = bazhaiEntry;
+      if (Math.hypot(x,y) >= bazhaiRadius) doorGua = posToGong(x*c-y*s, x*s+y*c, bazhaiRadius);
     }
-    ctx.strokeStyle = '#e6e9ee'; ctx.lineWidth = 1;
-    for (const rr of [0.5, 1]) { ctx.beginPath(); ctx.arc(cx, cy, Rmax * rr, 0, Math.PI * 2); ctx.stroke(); }
-    // 能量多边形（ji -4..4 连续分级 → r=(ji+4)/8*Rmax）
-    ctx.beginPath();
-    bz.sectors.forEach((sec, i) => {
-      const rad = (i * 45) * Math.PI / 180, r = ((sec.ji + 4) / 8) * Rmax;
-      const x = cx + r * Math.sin(rad), y = cy - r * Math.cos(rad);
-      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(43,108,176,.18)'; ctx.fill();
-    ctx.strokeStyle = '#2b6cb0'; ctx.lineWidth = 1.5; ctx.stroke();
-    // 顶点小圆（八宅语义色，非 UI 强调色）
-    bz.sectors.forEach((sec, i) => {
-      const rad = (i * 45) * Math.PI / 180, r = ((sec.ji + 4) / 8) * Rmax;
-      ctx.fillStyle = `rgb(${sec.col[0]},${sec.col[1]},${sec.col[2]})`;
-      ctx.beginPath(); ctx.arc(cx + r * Math.sin(rad), cy - r * Math.cos(rad), 2.5, 0, Math.PI * 2); ctx.fill();
-    });
-    // 方位名
-    ctx.fillStyle = '#2b6cb0'; ctx.font = '11px ' + FONT;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    WIND8NAME.forEach((d, i) => {
-      const rad = (i * 45) * Math.PI / 180;
-      ctx.fillText(d, cx + (Rmax + 11) * Math.sin(rad), cy - (Rmax + 11) * Math.cos(rad));
+    // 旧存档只有房间标注点，无法从一个点推断各宫面积。
+    if (Number.isFinite(bazhaiRadius) && bazhaiRadius > 0 && Array.isArray(rooms)) {
+      for (const { name, rings } of rooms) {
+        if (!Array.isArray(rings) || !rings.length) continue;
+        const projected = rings.map((ring) => ring.map(([x, y]) => [x * c - y * s, x * s + y * c]));
+        const parts = coverage(projected, bazhaiRadius);
+        if (parts.length) nextRooms.push({ name, coverage: parts, rings });
+      }
+    }
+    const pan = this.bazhai.pan && { ...this.bazhai.pan, doorGua };
+    this.bazhai = { ...this.bazhai, rooms: nextRooms, pan, doorGua };
+    this.sub.bazhaiNote.textContent = nextRooms.length
+      ? '面积占比按导入时的房间边界计算'
+      : rooms?.length ? '重新载入堪舆户型可查看面积占比' : '从堪舆载入房间后可查看面积占比';
+    if (this.bazhai.pan) this.bazhaiPanel.update(this.bazhai);
+    if (this.bazhai.selectedRoom != null) this.onBazhaiSelect?.(null, nextRooms[this.bazhai.selectedRoom]);
+  }
+
+  updateBazhaiReadings(frame, cell) {
+    const {rooms, selected, selectedRoom} = this.bazhai;
+    if (!this.bazhaiSection.open || !rooms.length || (!selected && selectedRoom == null)) return;
+    const labels = { energy:'相对炁浓度', speed:'流速', light:'相对光强' };
+    this.bazhaiPanel.updateMetrics(labels[this.mode] + ' · 房间均值', index => {
+      const room = rooms[index];
+      room.cells ??= bazhaiRoomCells(room.rings, frame.W, frame.H, cell);
+      const value = measure(room.cells, this.mode, frame);
+      return value ? value.mean.toFixed(this.mode === 'energy' ? 4 : 3) : '—';
     });
   }
 
-  _showBazhaiDetail(sec, dir) {
-    const jx = sec.ji > 0 ? '吉' : '凶';
-    const jxC = sec.ji >= 0 ? '#2a8a3a' : '#c0392b';
-    this.bzDetailEl.innerHTML = `
-      <div class="dp-dt-head">${dir}方 · <b style="color:rgb(${sec.col[0]},${sec.col[1]},${sec.col[2]})">${sec.name}</b> · <b style="color:${jxC}">${jx}</b></div>
-      <div class="dp-dt-row"><span class="dp-dt-v">${sec.desc}</span></div>
-      <div class="dp-dt-src">据 ${sec.source}</div>`;
+  _revealBazhai() {
+    if (typeof matchMedia !== 'undefined' && matchMedia('(max-width: 960px)').matches) {
+      this.bazhaiSection.querySelector('.bz-section')?.scrollIntoView({ block:'start' });
+    } else {
+      this.bazhaiSection.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  // 来自场景的选择只同步面板，避免再触发图层事件。
+  selectBazhai(gong) {
+    this.bazhai = { ...this.bazhai, selected: gong, selectedRoom: null };
+    this.bazhaiPanel.update(this.bazhai);
+    if (gong) {
+      this.bazhaiSection.open = true;
+      this._revealBazhai();
+    }
   }
 
   _drawGrid(year) {
     const center = yearCenterStar(year);
+    this.sub.starSub.textContent = `${year} 年 · ${JIUXING_STARS[center].name}入中`;
     const stars = flyStars(center);
     const layout = [['西北', '北', '东北'], ['西', '中', '东'], ['西南', '南', '东南']];
     this.gridEl.innerHTML = layout.flat().map(dir => {
